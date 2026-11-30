@@ -1,0 +1,134 @@
+"""FastAPI control surface for the synthetic fleet."""
+
+from collections import Counter
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+import logging
+import os
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Gauge, generate_latest
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from .catalog import MODELS
+from .scheduler import Strategy
+from .simulator import Simulator
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class JobRequest(Payload):
+    tenant: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    model: str
+    priority: int = Field(default=1, ge=0, le=3)
+    slo_ms: int = Field(default=2_000, ge=1, le=3_600_000)
+    units: int = Field(default=1, ge=1, le=16)
+
+    @field_validator("model")
+    @classmethod
+    def known_model(cls, value: str) -> str:
+        if value not in MODELS:
+            raise ValueError("unknown model")
+        return value
+
+
+class ScheduleRequest(Payload):
+    strategy: Strategy = Field(default=Strategy.BALANCED, strict=False)
+    advance_ms: int = Field(default=0, ge=0, le=86_400_000)
+
+
+class HealthRequest(Payload):
+    healthy: bool
+
+
+def create_app(
+    path: str | Path = "fleetpilot.sqlite", *, fleet: dict[str, str] | None = None,
+    outstanding_limit: int = 64, running_limit: int = 4,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        logging.getLogger("fleetpilot.simulator").setLevel(logging.INFO)
+        app.state.simulator = Simulator(path, fleet, outstanding_limit=outstanding_limit,
+                                       running_limit=running_limit)
+        yield
+
+    app = FastAPI(title="GPU FleetPilot", version="0.1.0", lifespan=lifespan)
+
+    @app.get("/health")
+    def health(request: Request) -> dict:
+        snapshot = request.app.state.simulator.snapshot()
+        return {"status": "ok", "mode": "simulator", "now_ms": snapshot["now_ms"],
+                "healthy_gpus": sum(gpu["healthy"] for gpu in snapshot["gpus"])}
+
+    @app.get("/gpus")
+    def gpus(request: Request) -> list[dict]:
+        return request.app.state.simulator.snapshot()["gpus"]
+
+    @app.get("/models")
+    def models() -> list[dict]:
+        return [asdict(model) for model in MODELS.values()]
+
+    @app.get("/jobs")
+    def jobs(request: Request) -> list[dict]:
+        return request.app.state.simulator.snapshot()["jobs"]
+
+    @app.post("/jobs", status_code=201)
+    def submit(request: Request, body: JobRequest) -> dict:
+        return asdict(request.app.state.simulator.submit(**body.model_dump()))
+
+    @app.post("/schedule")
+    def schedule(request: Request, body: ScheduleRequest) -> dict:
+        return request.app.state.simulator.schedule(body.strategy, body.advance_ms)
+
+    @app.post("/gpus/{gpu_id}/health")
+    def gpu_health(request: Request, gpu_id: str, body: HealthRequest) -> dict:
+        try:
+            return request.app.state.simulator.set_health(gpu_id, body.healthy)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="unknown simulated GPU") from None
+
+    @app.get("/decisions")
+    @app.get("/events")
+    def history(
+        request: Request, after: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    ) -> list[dict]:
+        return request.app.state.simulator.history(
+            decisions=request.url.path.endswith("/decisions"), after=after, limit=limit
+        )
+
+    @app.get("/metrics")
+    def metrics(request: Request) -> Response:
+        return Response(_metrics(request.app.state.simulator.snapshot()), media_type=CONTENT_TYPE_LATEST)
+
+    return app
+
+
+def _metrics(snapshot: dict) -> bytes:
+    registry = CollectorRegistry()
+    Gauge("fleetpilot_simulation_time_seconds", "Logical simulation time", registry=registry).set(
+        snapshot["now_ms"] / 1_000
+    )
+    jobs = Gauge("fleetpilot_jobs", "Persisted simulated jobs by current status", ["status"], registry=registry)
+    counts = Counter(job["status"] for job in snapshot["jobs"])
+    for status in ("queued", "running", "completed", "rejected", "expired"):
+        jobs.labels(status).set(counts[status])
+    for key, description in (
+        ("used_vram_mib", "Reserved synthetic VRAM in MiB"),
+        ("capacity_mib", "Synthetic VRAM capacity in MiB"),
+        ("compute_utilization", "Synthetic compute utilization proxy from zero to one"),
+        ("healthy", "Synthetic accelerator is healthy"),
+        ("queue_depth", "Pending jobs compatible with this synthetic profile"),
+        ("estimated_busy_cost_usd", "Simulated accelerator busy cost in USD"),
+    ):
+        metric = Gauge(f"fleetpilot_gpu_{key}", description, ["gpu", "profile"], registry=registry)
+        for gpu in snapshot["gpus"]:
+            metric.labels(gpu["id"], gpu["profile"]["name"]).set(gpu[key])
+    return generate_latest(registry)
+
+
+app = create_app(os.environ.get("FLEETPILOT_DB", "fleetpilot.sqlite"))

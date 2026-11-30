@@ -1,0 +1,77 @@
+# GPU FleetPilot
+
+**Intelligent GPU Inference, Scheduling & Cost Optimization Platform**
+
+Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
+
+## Run locally
+
+Use Python 3.11 or later.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn fleetpilot.api:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs` for interactive API documentation. SQLite defaults to `fleetpilot.sqlite` in the current directory. Set `FLEETPILOT_DB` to use another local database file.
+
+```sh
+curl -s http://127.0.0.1:8000/gpus
+curl -s http://127.0.0.1:8000/jobs -H 'Content-Type: application/json' \
+  -d '{"tenant":"demo","model":"text-7b","priority":2,"units":1,"slo_ms":2000}'
+curl -s http://127.0.0.1:8000/schedule -H 'Content-Type: application/json' \
+  -d '{"strategy":"balanced","advance_ms":1000}'
+curl -s http://127.0.0.1:8000/jobs
+curl -s 'http://127.0.0.1:8000/decisions?limit=20'
+```
+
+| Method and path | Operation |
+| --- | --- |
+| `GET /health` | Report simulator time and healthy GPU count |
+| `GET /gpus` | Inspect capacity, reservations, residency, phase, health, queue depth, and cost |
+| `GET /models` | List synthetic text, code, embedding, and vision workloads |
+| `GET /jobs` | Read persisted job statuses, attempts, queue waits, and costs |
+| `POST /jobs` | Submit a job and persist its admission result |
+| `POST /schedule` | Dispatch eligible jobs and optionally advance the logical clock |
+| `POST /gpus/{gpu_id}/health` | Fail or recover a GPU with `{"healthy": false}` or `{"healthy": true}` |
+| `GET /decisions`, `GET /events` | Inspect scheduling evidence and audit events with `after` and `limit` |
+| `GET /metrics` | Scrape snapshot-based Prometheus metrics |
+
+`POST /jobs` returns HTTP 201 for the persisted job record, including a policy rejection with its reason. Invalid bodies return HTTP 422. Submissions queue at the current logical time. Schedule with `advance_ms: 0` to dispatch immediately without moving the clock. GPU failure and recovery take effect at the current time. Call the scheduler again to place eligible queued or requeued work.
+
+## Validate and benchmark
+
+```sh
+python -m pytest
+python -m fleetpilot.benchmark --seed 42
+```
+
+The benchmark writes `artifacts/benchmark.json` with all arrivals and health changes, input hashes, and separately measured results for each strategy. Each strategy starts from a fresh database and uses the same workload, failures, and horizon for a given scenario.
+
+See [Architecture](docs/ARCHITECTURE.md) for placement rules, persistence, and metric definitions.
+
+## Seed 42 results
+
+The light, burst, and failure scenarios submitted 48, 180, and 132 jobs respectively. The failure scenario injected two GPU outages with recovery and interrupted two job attempts under each policy. In this run, every job placed at least once ultimately completed within its SLO, so placement rate and SLO attainment matched.
+
+| Scenario | Strategy | Placed and within SLO | Mean queue wait (ms) | Busy utilization | Simulated cost |
+| --- | --- | ---: | ---: | ---: | ---: |
+| light | first-fit | 46/48 (95.8%) | 0.0 | 14.7% | $0.00485 |
+| light | least-loaded | 46/48 (95.8%) | 2.8 | 11.8% | $0.00550 |
+| light | cost-aware | 46/48 (95.8%) | 0.0 | 18.1% | $0.00413 |
+| light | latency-aware | 46/48 (95.8%) | 2.0 | 8.3% | $0.00542 |
+| light | balanced | 46/48 (95.8%) | 1.9 | 9.0% | $0.00527 |
+| burst | first-fit | 115/180 (63.9%) | 637.0 | 71.6% | $0.01109 |
+| burst | least-loaded | 116/180 (64.4%) | 585.5 | 70.1% | $0.01084 |
+| burst | cost-aware | 117/180 (65.0%) | 619.2 | 71.2% | $0.01096 |
+| burst | latency-aware | 116/180 (64.4%) | 585.5 | 70.1% | $0.01084 |
+| burst | balanced | 116/180 (64.4%) | 585.5 | 70.1% | $0.01084 |
+| failure | first-fit | 115/132 (87.1%) | 163.7 | 59.9% | $0.01306 |
+| failure | least-loaded | 113/132 (85.6%) | 152.7 | 59.1% | $0.01289 |
+| failure | cost-aware | 115/132 (87.1%) | 156.8 | 60.4% | $0.01290 |
+| failure | latency-aware | 113/132 (85.6%) | 152.2 | 58.6% | $0.01289 |
+| failure | balanced | 113/132 (85.6%) | 152.2 | 58.5% | $0.01290 |
+
+Cost-aware placement had the lowest light-scenario cost and met one more SLO than balanced placement during the burst. In the failure scenario, first-fit and cost-aware met two more SLOs than the other policies. These comparisons describe the seed 42 synthetic inputs and the chosen simulator parameters.
