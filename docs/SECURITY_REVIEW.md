@@ -2,6 +2,26 @@
 
 **Container publication is blocked.** The local gate rejects HIGH or CRITICAL findings. The manual artifact workflow now requires the same full-stack security workflow before preparing its artifacts. The workflow also retains its API image check. Neither workflow publishes images.
 
+## Alpine runtime candidate
+
+The candidate replaces the Debian base for the API, its role images, and the notification bridge with digest-pinned official Python 3.12.16 on Alpine 3.24.4. The runtime keeps the hash-locked Python dependencies, UID 10001 for the API and roles, UID 65534 for the bridge, and the same SQLite directory. CI and Helm image tags and runtime entry points retain their existing contract. [Alpine support schedule](https://alpinelinux.org/releases/) · [Upstream Python build](https://github.com/docker-library/python/blob/master/3.12/alpine3.24/Dockerfile)
+
+| Image | Hosted Debian baseline total / HIGH | Candidate total / HIGH |
+| --- | ---: | ---: |
+| FleetPilot API | 232 / 53 | 6 / 0 |
+| Notification bridge | 232 / 53 | 6 / 0 |
+| Prometheus 3.16.0 | 8 / 2 | 8 / 2 |
+| Alertmanager 0.35.1 | 6 / 2 | 6 / 2 |
+| Grafana 13.3.2 | 73 / 15 | 73 / 15 |
+
+Trivy 0.76.2 scanned the Linux amd64 candidate using the vulnerability database updated November 30, 2026 at 01:09 UTC. All five images had zero CRITICAL occurrences. The Debian package occurrences listed below are absent in the candidate scans. The two images use a different distribution with its own advisory coverage. The counts describe observed scanner findings.
+
+The unpatched Alpine image had 16 HIGH occurrences per runtime in `krb5-libs 1.22.2-r1`. The signed Alpine 3.24 feed provided `1.22.3-r0`. The candidate pins that revision and the available `libcrypto3` and `libssl3` fixes at `3.5.9-r1` and `zlib` at `1.4-r0`. All 16 HIGH matches cleared. The remaining six findings in each candidate are in the upstream pip installation at MEDIUM or LOW severity. No severity filters or gate changes were applied.
+
+The current verified stable releases of Prometheus, Alertmanager, and Grafana match the Compose pins. Their scans still report 19 HIGH occurrences, so the combined release gate fails. The review retains the upstream images and their Go and Tempo findings below. [PR #5 hosted baseline](https://github.com/yugandhar99/GPU-FleetPilot/actions/runs/46375015596)
+
+Local reports, the per-occurrence CSV, and the JUnit report are in `artifacts/security-remediation/`. The full suite passed 351 tests including seven live Kind tests. The Docker API probe and all three role images passed, including a recovery worker restart. An isolated Compose stack replayed inference idempotency and an advanced job across Debian → Alpine → Debian on the same SQLite volume. Prometheus targets, Grafana dashboard and data source queries, the Prometheus rule fixtures, and the Alertmanager webhook to the Alpine bridge passed. The candidate API passed Helm install, upgrade, rollback, and uninstall in `gpu-fleetpilot-lab`. A CPU Job survived controller restart and the PVC remained bound after uninstall. Candidate results cover Linux amd64 and the local lab.
+
 ## Scan results
 
 Trivy 0.76.2 used the same vulnerability database as the Stage 7 baseline, updated November 30, 2026 at 01:09 UTC. Counts are occurrences by package and binary. Every image had zero CRITICAL occurrences in both runs.
@@ -20,7 +40,7 @@ The two Python lock audits found zero known vulnerabilities across 38 runtime an
 
 ## Debian HIGH findings in both rebuilt images
 
-Each image still has 53 occurrences covering the same 13 CVEs. Trivy lists no fixed Trixie package for the entries below, and the APT simulation against the pinned base offered only the three packages applied above. Exposure estimates describe the local configuration and reviewed runtime surfaces. They carry no guarantee of non-exploitability.
+Each published Debian image has 53 occurrences covering the same 13 CVEs. Trivy lists no fixed Trixie package for the entries below, and the APT simulation against the pinned base offered only the three packages applied above. Exposure estimates describe the local configuration and reviewed runtime surfaces. They carry no guarantee of non-exploitability.
 
 | CVE | Installed component | Fix in scanned Trixie feeds | Local exposure assessment |
 | --- | --- | --- | --- |

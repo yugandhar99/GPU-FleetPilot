@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS base
 
 FROM base AS dependencies
 WORKDIR /build
@@ -7,12 +7,11 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-bina
     --require-hashes --target /python -r requirements-runtime.lock
 
 FROM base AS patched
-RUN apt-get -o APT::Update::Error-Mode=any update \
-    && apt-get install -y --no-install-recommends --only-upgrade \
-        libzstd1=1.5.7+dfsg-1+deb13u1 \
-        login.defs=1:4.17.4-2+deb13u1 \
-        passwd=1:4.17.4-2+deb13u1 \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache \
+    krb5-libs=1.22.3-r0 \
+    libcrypto3=3.5.9-r1 \
+    libssl3=3.5.9-r1 \
+    zlib=1.4-r0
 
 FROM patched AS bridge
 COPY deploy/observability/bridge.py /opt/bridge.py
@@ -26,8 +25,8 @@ FROM patched AS runtime
 LABEL org.opencontainers.image.title="GPU FleetPilot"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app:/opt/python \
     FLEETPILOT_DB=/var/lib/fleetpilot/fleetpilot.sqlite
-RUN groupadd --gid 10001 fleetpilot \
-    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /var/lib/fleetpilot fleetpilot \
+RUN addgroup -S -g 10001 fleetpilot \
+    && adduser -S -D -H -u 10001 -G fleetpilot -h /var/lib/fleetpilot fleetpilot \
     && install -d -m 0750 -o 10001 -g 10001 /var/lib/fleetpilot
 COPY --from=dependencies /python /opt/python
 WORKDIR /app
