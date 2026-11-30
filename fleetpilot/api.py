@@ -1,5 +1,6 @@
 """FastAPI control surface for the synthetic fleet."""
 
+import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -21,6 +22,8 @@ from .inference.api import InferenceBodyLimit, router as inference_router
 from .inference.backends import Backend, OpenAIBackend, SimulatorBackend
 from .inference.schema import BackendConfig
 from .inference.service import InferenceService
+from .kube.api import router as kube_router, runtime as kube_runtime
+from .kube.controller import Controller
 from .scheduler import Strategy
 from .simulator import Simulator
 
@@ -59,6 +62,7 @@ def create_app(
     inference_configs: list[BackendConfig] | None = None,
     inference_queue: int = 128, inference_concurrency: int = 32,
     advanced_config: AdvancedConfig | None = None,
+    kube_controller: Controller | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -85,7 +89,8 @@ def create_app(
                                          concurrency=inference_concurrency)
             app.state.inference = inference
             await inference.start()
-            yield
+            async with kube_runtime(app, db_path, app.state.advanced, kube_controller):
+                yield
         finally:
             if inference is not None:
                 await inference.close()
@@ -94,9 +99,11 @@ def create_app(
                     await provider.close()
 
     app = FastAPI(title="GPU FleetPilot", version="0.3.0", lifespan=lifespan)
-    app.add_middleware(InferenceBodyLimit, paths=("/inference/chat", "/inference/jobs", "/advanced/jobs"))
+    app.add_middleware(InferenceBodyLimit, paths=("/inference/chat", "/inference/jobs", "/advanced/jobs",
+                                                      "/kubernetes/workloads"))
     app.include_router(inference_router)
     app.include_router(advanced_router)
+    app.include_router(kube_router)
 
     @app.get("/health")
     def health(request: Request) -> dict:
@@ -146,7 +153,9 @@ def create_app(
         simulation = _metrics(request.app.state.simulator.snapshot())
         inference = generate_latest(request.app.state.inference.registry)
         advanced = advanced_metrics(request.app.state.advanced.snapshot())
-        return Response(simulation + inference + advanced, media_type=CONTENT_TYPE_LATEST)
+        kube = request.app.state.kube
+        lab_metrics = await asyncio.to_thread(kube.metrics) if kube else b""
+        return Response(simulation + inference + advanced + lab_metrics, media_type=CONTENT_TYPE_LATEST)
 
     return app
 

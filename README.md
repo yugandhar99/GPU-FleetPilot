@@ -4,6 +4,14 @@
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
+## Stage 4 Kubernetes virtual accelerator lab
+
+The optional `gpu-fleetpilot-lab` Kind cluster runs CPU-only synthetic inference Jobs with real Kubernetes scheduling and integer `fleetpilot.dev/virtual-gpu` requests. FleetPilot uses Stage 3 placement recommendations to admit Jobs, reconciles their lifecycle into SQLite, and scales concurrent workloads within the lab's virtual slot capacity. Simulator mode remains the default.
+
+- [Kind setup, API, security, and validation](docs/KUBERNETES_GPU.md)
+- [GPU-aware placement, priority, and recovery](docs/GPU_SCHEDULING.md)
+- [Autoscaling policy and fixed-versus-autoscaled benchmark](docs/AUTOSCALING.md)
+
 ## Stage 3 advanced GPU simulation
 
 The `/advanced` API adds a VRAM ledger, model residency, tenant-scoped paged KV caching, token-level batching, priority aging, checkpointing, and simulated failure recovery. It uses a separate logical clock and fleet so existing routes preserve their behavior. The simulator reports synthetic GPU measurements and requires no actual accelerator.
