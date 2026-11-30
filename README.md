@@ -2,6 +2,34 @@
 
 **Intelligent GPU Inference, Scheduling & Cost Optimization Platform**
 
+GPU FleetPilot explores how an inference platform can meet request deadlines when tenants share limited accelerator memory and capacity. It makes placement, queuing, recovery, and cost decisions observable so operators can compare policies before using physical hardware.
+
+| Layer | What the project demonstrates |
+| --- | --- |
+| GPU scheduling | Deadline checks, tenant fairness, capacity-aware placement, model residency, and idle weight eviction |
+| Memory and batching | Modeled VRAM allocations, tenant-scoped paged KV cache, prefix reuse, and static versus per-token continuous batching |
+| Inference | FastAPI routing, streaming, idempotency, deadlines, and reproducible local mock HTTP load |
+| Kubernetes | A dedicated Kind controller binds CPU Jobs to virtual accelerator slots and adjusts concurrency under queue pressure |
+| Recovery | Expiring leases, fenced checkpoints, compatible-capacity retries, and durable results in SQLite |
+| Operations | Prometheus metrics, Grafana dashboards, illustrative FinOps, and deployment via Docker, Compose, Helm, Terraform, and GitHub workflow definitions |
+
+### Run the local demo
+
+```sh
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:19481/ready
+```
+
+Browse the [local API docs](http://127.0.0.1:19481/docs) and [local Grafana dashboards](http://127.0.0.1:19400/dashboards). The [DevSecOps guide](docs/DEVSECOPS.md) covers the dedicated Kubernetes lab. The [Python setup](#run-locally) uses a local SQLite database without Docker.
+
+### Evidence and limits
+
+- [Architecture](docs/ARCHITECTURE.md), [reproducible benchmarks](docs/PERFORMANCE.md), and [security findings](docs/SECURITY_REVIEW.md).
+- [Fleet health](docs/screenshots/gpu-fleet-health.png), [inference](docs/screenshots/inference-performance.png), [reliability](docs/screenshots/gpu-reliability.png), and [FinOps](docs/screenshots/gpu-finops.png) are saved Grafana captures from the Stage 6 lab. [Screenshot capture procedure](docs/OBSERVABILITY.md).
+- GPU execution and costs are modeled, mock HTTP measures local software behavior, and Kind measures real orchestration of CPU containers. Physical NVIDIA performance and real-model serving are outside the validation. The local demo uses loopback endpoints and has an open container security gate. [Publication status](docs/PUBLICATION.md).
+
+![Grafana Fleet Health dashboard captured in the local observability lab](docs/screenshots/gpu-fleet-health.png)
+
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
 ## Stage 7 DevSecOps and delivery

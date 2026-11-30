@@ -1,4 +1,45 @@
-# Stage 1 architecture
+# FleetPilot architecture
+
+```mermaid
+flowchart LR
+    Client[Local client] --> API[FastAPI control plane]
+    API --> Routing[HTTP inference dispatcher]
+    Routing --> Mock[Local mock providers]
+    API --> Engine[Placement and batching engine]
+    Engine --> Ledger[Modeled VRAM and paged KV cache]
+    API --> Recovery[Recovery worker]
+    API --> Controller[Kind controller]
+    Controller --> Kube[Kubernetes API]
+    Kube --> Jobs[CPU Jobs requesting virtual accelerator slots]
+    Routing --> Data[(SQLite)]
+    Engine --> Data
+    Controller --> Data
+    Recovery --> Data
+    Prometheus -->|scrape| API
+    Grafana -->|query| Prometheus
+    Prometheus --> Alertmanager
+    Alertmanager --> Bridge[Local notification receipts]
+```
+
+The simulator checks model compatibility, deadlines, and memory before reserving weights, activations, and KV pages. Continuous batches admit new work between token steps after capacity frees up. Prefix reuse follows tenant ownership. The HTTP routing path has its own deadlines and dispatch policy. It benchmarks network requests against mock providers with synthetic delays.
+
+The lab controller uses model placement and virtual slot availability to admit Jobs, then reconciles Job, Pod, and node observations through the Kubernetes API. Scale recommendations adjust concurrent Jobs within the same four-slot pool. Recovery fences stale attempts and SQLite preserves accepted requests and committed results across process restarts. See [scheduling](GPU_SCHEDULING.md), [batching](CONTINUOUS_BATCHING.md), and [recovery](FAILURE_RECOVERY.md).
+
+```mermaid
+flowchart LR
+    Source[Source and hash locks] --> Docker[Docker build targets]
+    Docker --> Compose[Local Compose stack]
+    Docker --> Helm[Helm release]
+    Helm --> AppNS[Kind application namespace and PVC]
+    Terraform --> TFNS[Separate Kind namespace and scoped identity]
+    Source --> Checks[GitHub regression and security workflows]
+    Checks --> Gate{Security gate}
+    Gate -->|pass| Artifacts[Workflow release candidate artifacts]
+```
+
+The API deployment owns one SQLite volume and Helm uses a single replica with Recreate. Terraform manages lab namespace controls independently of the Helm application. See [DevSecOps](DEVSECOPS.md) and the [current security review](SECURITY_REVIEW.md) for verified deployment scope.
+
+## Stage 1 simulator
 
 ## Control plane
 
