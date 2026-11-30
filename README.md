@@ -4,6 +4,12 @@
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
+## Stage 2 local inference
+
+FleetPilot can send chat requests to a localhost llama.cpp server through its OpenAI-compatible API. A standalone mock HTTP server provides synthetic responses for testing. vLLM uses the same local HTTP contract and is optional. The default configuration uses the deterministic Stage 1 simulator.
+
+The inference API adds model discovery, streaming, queued jobs with cancellation, per-tenant scheduling with aging, durable idempotency keys, and Prometheus metrics. Stage 1 keeps its logical clock, GPU simulation endpoints, and benchmark. [Inference setup, API examples, and measured HTTP results](docs/INFERENCE.md)
+
 ## Run locally
 
 Use Python 3.11 or later.
@@ -52,7 +58,7 @@ The benchmark writes `artifacts/benchmark.json` with all arrivals and health cha
 
 See [Architecture](docs/ARCHITECTURE.md) for placement rules, persistence, and metric definitions.
 
-## Seed 42 results
+## Stage 1 seed 42 simulation results
 
 The light, burst, and failure scenarios submitted 48, 180, and 132 jobs respectively. The failure scenario injected two GPU outages with recovery and interrupted two job attempts under each policy. In this run, every job placed at least once ultimately completed within its SLO, so placement rate and SLO attainment matched.
 
