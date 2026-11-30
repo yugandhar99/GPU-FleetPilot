@@ -1,0 +1,107 @@
+name: FleetPilot verification
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    name: Python / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: full
+            paths: tests
+          - suite: scheduling
+            paths: tests/test_simulator.py tests/test_advanced_engine.py tests/test_advanced_memory.py
+          - suite: inference
+            paths: tests/test_inference_api.py tests/test_inference_backends.py tests/test_inference_service.py
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-ci.lock
+      - env:
+          TEST_PATHS: ${{ matrix.paths }}
+        run: python -m pytest -q $TEST_PATHS
+  kind:
+    name: Dedicated Kind integration and Helm rollout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-ci.lock
+      - run: |
+          deploy/ci/install-tools.sh kind kubectl helm
+          printf '%s\n' "$PWD/artifacts/delivery-tools" >> "$GITHUB_PATH"
+      - run: python -m fleetpilot.kube.lab create
+      - run: FLEETPILOT_RUN_KIND=gpu-fleetpilot-lab python -m pytest -q tests/test_kind_integration.py
+      - run: |
+          docker build --target api --provenance=false -t gpu-fleetpilot:stage7-local .
+          docker image save --platform linux/amd64 --output artifacts/fleetpilot.tar gpu-fleetpilot:stage7-local
+          KUBECONFIG="$PWD/artifacts/kind-lab/admin.kubeconfig" kind load image-archive artifacts/fleetpilot.tar --name gpu-fleetpilot-lab
+          PYTHONPATH=. python deploy/ci/verify_lab.py
+  configuration:
+    name: Helm and Terraform verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: deploy/ci/install-tools.sh helm terraform
+      - run: |
+          export PATH="$PWD/artifacts/delivery-tools:$PATH"
+          chart=deploy/helm/fleetpilot
+          helm lint "$chart" -f "$chart/values-development.yaml"
+          helm template stage7 "$chart" --namespace fleetpilot-stage7 -f "$chart/values-testing.yaml" \
+            --set-string lab.namespaceUID=10000000-0000-0000-0000-000000000001 \
+            --set-json 'networkPolicy.kubeApiCidrs=["10.96.0.1/32"]'
+          helm template stage7 "$chart" --namespace fleetpilot-stage7 -f "$chart/values-production.yaml" \
+            --set-string "image.digest=sha256:$(printf '%064d' 0)"
+          terraform fmt -check -recursive deploy/terraform
+          terraform -chdir=deploy/terraform/lab init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=deploy/terraform/lab validate
+  image:
+    name: Docker runtime smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: |
+          for target in api scheduler inference-worker recovery-controller; do
+            docker build --provenance=false --target "$target" -t "fleetpilot-ci:$target" .
+          done
+          docker compose config --quiet
+          docker run --rm --name fleetpilot-ci-api -d --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid \
+            --tmpfs /var/lib/fleetpilot:rw,uid=10001,gid=10001,mode=0750 \
+            -p 127.0.0.1:19481:8000 fleetpilot-ci:api
+          trap 'docker stop fleetpilot-ci-api >/dev/null' EXIT
+          curl --fail --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:19481/ready
+          test "$(docker exec fleetpilot-ci-api id -u)" = 10001
+  performance:
+    name: Logical performance regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-runtime.lock
+      - run: PYTHONPATH=. python deploy/ci/performance.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: logical-performance, path: artifacts/performance/burst-100.json}

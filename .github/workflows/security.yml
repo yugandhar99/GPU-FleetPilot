@@ -1,0 +1,60 @@
+name: Dependency, container, and configuration security
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - run: |
+          deploy/ci/install-tools.sh trivy helm
+          printf '%s\n' "$PWD/artifacts/delivery-tools" >> "$GITHUB_PATH"
+          mkdir -p artifacts/security
+          python -m pip install pip-audit==2.10.1
+      - name: Scan source for credentials
+        run: trivy fs --scanners secret --skip-dirs .git --skip-dirs artifacts --format json --output artifacts/security/secrets-private.json --exit-code 1 .
+      - name: Audit production and testing dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          runtime=0
+          ci=0
+          pip-audit --disable-pip --no-deps --require-hashes -r requirements-runtime.lock -f json -o artifacts/security/runtime-python.json || runtime=$?
+          pip-audit --disable-pip --no-deps --require-hashes -r requirements-ci.lock -f json -o artifacts/security/ci-python.json || ci=$?
+          test "$runtime" -eq 0 && test "$ci" -eq 0
+      - name: Scan infrastructure and image, and produce SBOM
+        if: ${{ !cancelled() }}
+        run: |
+          helm template stage7 deploy/helm/fleetpilot --namespace fleetpilot-stage7 > artifacts/security/helm-rendered.yaml
+          trivy config --format json --output artifacts/security/dockerfile.json Dockerfile
+          trivy config --format json --output artifacts/security/terraform.json deploy/terraform
+          trivy config --format json --output artifacts/security/kubernetes.json artifacts/security/helm-rendered.yaml
+          docker build --target api --provenance=false -t fleetpilot-ci:scan .
+          trivy image --scanners vuln --format json -o artifacts/security/container.json fleetpilot-ci:scan
+          trivy image --scanners vuln --format cyclonedx -o artifacts/security/fleetpilot.cdx.json fleetpilot-ci:scan
+          while IFS= read -r image; do
+            case "$image" in
+              prom/prometheus:*) report=prometheus ;;
+              prom/alertmanager:*) report=alertmanager ;;
+              grafana/grafana:*) report=grafana ;;
+              python:*) report=bridge ;;
+              *) continue ;;
+            esac
+            trivy image --scanners vuln --format json -o "artifacts/security/$report.json" "$image"
+          done < <(docker compose config --images)
+          python deploy/ci/security_gate.py artifacts/security/{dockerfile,terraform,kubernetes,container,prometheus,alertmanager,grafana,bridge}.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: security-reports
+          path: |
+            artifacts/security/*.json
+            !artifacts/security/secrets-private.json

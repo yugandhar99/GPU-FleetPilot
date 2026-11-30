@@ -1,0 +1,30 @@
+name: Prepare private workflow artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - run: |
+          deploy/ci/install-tools.sh helm trivy
+          export PATH="$PWD/artifacts/delivery-tools:$PATH"
+          mkdir -p artifacts/release
+          docker build --target api --provenance=false -t fleetpilot-ci:release-candidate .
+          trivy image --scanners vuln --format json --output artifacts/release/image-scan.json fleetpilot-ci:release-candidate
+          python deploy/ci/security_gate.py artifacts/release/image-scan.json
+          trivy image --scanners vuln --format cyclonedx --output artifacts/release/fleetpilot.cdx.json fleetpilot-ci:release-candidate
+          docker image save --platform linux/amd64 --output artifacts/release/fleetpilot-image.tar fleetpilot-ci:release-candidate
+          helm package deploy/helm/fleetpilot --destination artifacts/release
+          cd artifacts/release
+          sha256sum fleetpilot* > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fleetpilot-release-candidate
+          path: artifacts/release/
