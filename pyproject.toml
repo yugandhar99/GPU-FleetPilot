@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-kubernetes = ["kubernetes>=34,<37"]
+kubernetes = ["kubernetes>=34,<38"]
 test = ["pytest>=8.3,<10", "PyYAML>=6,<7"]
 
 [tool.setuptools.packages.find]
