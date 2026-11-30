@@ -19,8 +19,8 @@ for tool in "$@"; do
       hash=61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14
       ;;
     terraform)
-      url=https://releases.hashicorp.com/terraform/1.13.5/terraform_1.13.5_linux_amd64.zip
-      hash=0dbe3fcc268eb670801af6a6456799d1ae26e72e73797f6c6167e18aafd1fd9a
+      url=https://releases.hashicorp.com/terraform/1.17.2/terraform_1.17.2_linux_amd64.zip
+      hash=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
       ;;
     trivy)
       url=https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz

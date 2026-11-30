@@ -2,6 +2,8 @@
 
 See the [Stage 8 security review](SECURITY_REVIEW.md) and [local delivery verification](PUBLICATION.md#local-delivery-verification) for the updated image scans and release status.
 
+The Docker runtime smoke uses `bash deploy/ci/verify_docker_api.sh <image>`. Docker can publish the host port before Uvicorn starts accepting HTTP connections. In that window, the original hosted smoke received curl exit 56, and the same sequence reproduced locally before the app returned HTTP 200. The smoke now probes at most 20 times with a two-second request timeout, checks for early container exit, and collects container state and logs on failure. A successful check still requires HTTP 200 from `/ready` and UID 10001.
+
 FleetPilot ships four Docker targets. The combined `api` is the Compose and Helm entry point. The `scheduler`, `inference-worker`, and `recovery-controller` targets run role-specific endpoints and use their own data volumes. Each image runs as UID 10001 with hash-locked Python dependencies. The runtime holds an exclusive SQLite volume lock. Helm uses one replica and a Recreate deployment strategy.
 
 ## Local operation
@@ -27,6 +29,8 @@ PYTHONPATH=. python deploy/ci/verify_lab.py
 ```
 
 Terraform uses the same verified cluster with its own `fleetpilot-stage7-tf` namespace. Its local plan and state live under `artifacts/stage7/terraform/`. Keep those files private.
+
+CI pins Terraform 1.17.2, the version used by the Dependabot Terraform update job. The lab still accepts Terraform 1.13 and constrains future upgrades below 1.18. The Kubernetes provider remains pinned and CI initializes it with the checked-in lockfile in read-only mode.
 
 ```sh
 terraform fmt -check -recursive deploy/terraform

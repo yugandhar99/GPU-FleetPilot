@@ -90,13 +90,7 @@ jobs:
             docker build --provenance=false --target "$target" -t "fleetpilot-ci:$target" .
           done
           docker compose config --quiet
-          docker run --rm --name fleetpilot-ci-api -d --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid \
-            --tmpfs /var/lib/fleetpilot:rw,uid=10001,gid=10001,mode=0750 \
-            -p 127.0.0.1:19481:8000 fleetpilot-ci:api
-          trap 'docker stop fleetpilot-ci-api >/dev/null' EXIT
-          curl --fail --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:19481/ready
-          test "$(docker exec fleetpilot-ci-api id -u)" = 10001
+          bash deploy/ci/verify_docker_api.sh fleetpilot-ci:api
   performance:
     name: Logical performance regression
     runs-on: ubuntu-24.04
