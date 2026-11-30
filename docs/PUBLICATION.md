@@ -1,12 +1,12 @@
 # Publication readiness
 
-The local portfolio source, benchmark evidence, and draft release notes are ready for owner review. GitHub setup, public repository creation, release tagging, and publishing are pending approval. Workflows use pinned action revisions and define automated tests, configuration validation, security scanning, and manual workflow artifact preparation. No registry push or public release is configured.
+The owner confirmed that FleetPilot is independent portfolio work and authorized publication of its original source under the MIT license. GitHub setup and the public source push are separate steps. Release tagging and container publication remain out of scope. [Project license](../LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Source and history review
 
-- Scanned the eight commits reachable from the local branch before Stage 8. Trivy reported zero secret findings in all eight tracked snapshots. A separate historical path and diff review found no checked-in kubeconfigs, private key material, Terraform state, model weights, or personal absolute paths matching the review patterns. Commit email domains were placeholder or noreply domains.
-- Trivy also reported zero credential findings in the Stage 8 publication candidate. Local documentation links and anchors passed validation.
-- The tracked code, tests, lab manifests, dashboard definitions, and docs form a self-contained project with an incremental history. The review found no unrelated project code, proprietary datasets, vendor binaries, or model weights. Grafana captures are outputs of this project's local dashboards. This supports describing FleetPilot as independent portfolio work based on the repository evidence. Authorship and redistribution rights still require owner confirmation.
+- The publication branch preserves 31 feature-level commits reconstructed from the original milestone snapshots. Each reconstructed commit names its source milestone and uses its actual reconstruction timestamp. The original development branch is preserved separately. The publication tip adds licensing and documentation to the approved Stage 8 tree.
+- Trivy reported zero credential findings across the 31 reconstructed snapshots and the publication tip. A historical path and diff review found no checked-in kubeconfigs, private key material, Terraform state, model weights, or personal absolute paths matching the review patterns. Commit email domains were placeholder or noreply domains.
+- The tracked materials include code, tests, lab manifests, dashboards, and documentation for this project. The review found no unrelated project code, proprietary datasets, vendor binaries, or model weights. The four Grafana captures show FleetPilot's local dashboards and the Grafana interface.
 - Host credentials, kubeconfigs, Terraform state, raw scans, image archives, and test databases stay outside the publication set. Keep the public narrative focused on synthetic measurements and local orchestration. [Observability capture method](OBSERVABILITY.md) · [Performance evidence](PERFORMANCE.md)
 
 ## Local delivery verification
@@ -19,8 +19,8 @@ Terraform formatting and validation passed. Helm lint and both profiles rendered
 
 ## Before a future release
 
-1. Review the intended source and history for publication and select an explicit project license. No license has been assigned in this repository.
-2. Confirm the destination and visibility before adding or pushing to any Git remote. Run hosted CI and CodeQL there and review the results. Hosted workflows and production deployment are unverified.
+1. Use the approved public source tree and keep third-party notices with it.
+2. Verify the destination and advance GitHub `main` one commit at a time. Review hosted CI and CodeQL results after publishing. Hosted workflows and production deployment are unverified.
 3. Review the proposed notes and obtain explicit approval before creating a `v1.0.0` tag or release.
 4. Keep container publication disabled while the full security gate reports HIGH findings. Rebuild and rescan against current upstream images before considering promotion. [Security review](SECURITY_REVIEW.md)
 

@@ -2,6 +2,8 @@
 
 **Intelligent GPU Inference, Scheduling & Cost Optimization Platform**
 
+The publication branch presents a reconstructed feature-level history built from the original Stage 1–8 snapshots. The commit dates record the reconstruction. The original development chronology is preserved separately. [Publication notes](docs/PUBLICATION.md#source-and-history-review)
+
 GPU FleetPilot explores how an inference platform can meet request deadlines when tenants share limited accelerator memory and capacity. It makes placement, queuing, recovery, and cost decisions observable so operators can compare policies before using physical hardware.
 
 | Layer | What the project demonstrates |
@@ -29,6 +31,8 @@ Browse the [local API docs](http://127.0.0.1:19481/docs) and [local Grafana dash
 - GPU execution and costs are modeled, mock HTTP measures local software behavior, and Kind measures real orchestration of CPU containers. Physical NVIDIA performance and real-model serving are outside the validation. The local demo uses loopback endpoints and has an open container security gate. [Publication status](docs/PUBLICATION.md).
 
 ![Grafana Fleet Health dashboard captured in the local observability lab](docs/screenshots/gpu-fleet-health.png)
+
+The original FleetPilot code is available under the [MIT license](LICENSE). Third-party software and assets retain their own terms. [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
