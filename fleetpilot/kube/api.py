@@ -20,10 +20,14 @@ async def runtime(app, path, engine, supplied):
     controller = supplied
     owned_client = None
     kubeconfig = os.environ.get("FLEETPILOT_KUBE_CONFIG")
-    if controller is None and kubeconfig:
+    namespace_uid = os.environ.get("FLEETPILOT_KUBE_NAMESPACE_UID")
+    if kubeconfig and namespace_uid:
+        raise ValueError("choose either the dedicated lab kubeconfig or the in-cluster namespace identity")
+    if controller is None and (kubeconfig or namespace_uid):
         raw = os.environ.get("FLEETPILOT_KUBE_POLICY")
         policy = Policy.model_validate_json(raw) if raw else Policy()
-        owned_client = await asyncio.to_thread(Kubernetes, kubeconfig)
+        owned_client = (await asyncio.to_thread(Kubernetes, kubeconfig) if kubeconfig else
+                        await asyncio.to_thread(Kubernetes.in_cluster, namespace_uid))
     try:
         if owned_client is not None:
             controller = Controller(path, engine, owned_client, policy)

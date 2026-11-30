@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict
 import json
 import logging
@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Gauge, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -67,14 +67,22 @@ def create_app(
     inference_queue: int = 128, inference_concurrency: int = 32,
     advanced_config: AdvancedConfig | None = None,
     kube_controller: Controller | None = None,
+    role: str = "api",
 ) -> FastAPI:
+    if role not in {"api", "scheduler", "inference", "recovery"}:
+        raise ValueError("unknown FleetPilot process role")
+    combined = role == "api"
+    online = combined or role == "inference"
+    reconcile = combined or role == "recovery"
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         logging.getLogger("fleetpilot.simulator").setLevel(logging.INFO)
-        app.state.simulator = Simulator(path, fleet, outstanding_limit=outstanding_limit,
-                                       running_limit=running_limit)
+        app.state.simulator = (Simulator(path, fleet, outstanding_limit=outstanding_limit,
+                                         running_limit=running_limit) if combined else None)
+        app.state.kube = app.state.recovery = app.state.inference = app.state.recovery_task = None
         configs = inference_configs
-        if configs is None:
+        if online and configs is None:
             raw = os.environ.get("FLEETPILOT_BACKENDS")
             configs = ([BackendConfig.model_validate(item) for item in json.loads(raw)]
                        if raw else [BackendConfig(id="sim", kind="simulator")])
@@ -83,23 +91,29 @@ def create_app(
         inference = None
         raw_advanced = os.environ.get("FLEETPILOT_ADVANCED_CONFIG")
         config = advanced_config or (AdvancedConfig.model_validate_json(raw_advanced) if raw_advanced else None)
-        app.state.advanced = Engine(db_path, config)
+        app.state.advanced = Engine(db_path, config) if role != "inference" else None
         recovery_policy = policy_from_env()
         raw_observability = os.environ.get("FLEETPILOT_OBSERVABILITY")
         app.state.observability = ObservabilityPolicy.model_validate_json(raw_observability) if raw_observability else None
-        if app.state.observability and app.state.observability.rates.keys() - app.state.advanced.config.gpus.keys():
+        if (app.state.observability and app.state.advanced
+                and app.state.observability.rates.keys() - app.state.advanced.config.gpus.keys()):
             raise ValueError("observability rates must reference configured profiles")
         try:
-            for config in configs:
+            for config in configs if online else ():
                 provider_db = db_path.with_name(db_path.name + f".{config.id}.sqlite")
                 providers.append(SimulatorBackend(config, provider_db) if config.kind == "simulator"
                                  else OpenAIBackend(config))
-            inference = InferenceService(db_path, providers, queue_limit=inference_queue,
-                                         concurrency=inference_concurrency, breaker_policy=recovery_policy, telemetry_policy=app.state.observability)
-            app.state.inference = inference
-            await inference.start()
-            async with (kube_runtime(app, db_path, app.state.advanced, kube_controller),
-                        recovery_runtime(app, db_path, app.state.advanced.config, recovery_policy)):
+            if online:
+                inference = InferenceService(db_path, providers, queue_limit=inference_queue,
+                                             concurrency=inference_concurrency, breaker_policy=recovery_policy,
+                                             telemetry_policy=app.state.observability)
+                app.state.inference = inference
+                await inference.start()
+            async with AsyncExitStack() as stack:
+                if reconcile:
+                    engine = app.state.advanced
+                    await stack.enter_async_context(kube_runtime(app, db_path, engine, kube_controller))
+                    await stack.enter_async_context(recovery_runtime(app, db_path, engine.config, recovery_policy))
                 yield
         finally:
             if inference is not None:
@@ -112,46 +126,53 @@ def create_app(
     app.add_middleware(InferenceBodyLimit, paths=("/inference/chat", "/inference/jobs", "/advanced/jobs",
                                                       "/kubernetes/workloads", "/reliability/workloads",
                                                       "/fault", "/review"))
-    app.include_router(inference_router)
-    app.include_router(advanced_router)
-    app.include_router(kube_router)
-    app.include_router(recovery_router)
+    if online:
+        app.include_router(inference_router)
+    if combined or role == "scheduler":
+        app.include_router(advanced_router)
+    if reconcile:
+        app.include_router(kube_router)
+        app.include_router(recovery_router)
 
     @app.get("/health")
     def health(request: Request) -> dict:
+        if not combined:
+            return {"status": "ok", "role": role}
         snapshot = request.app.state.simulator.snapshot()
         return {"status": "ok", "mode": "simulator", "now_ms": snapshot["now_ms"],
                 "healthy_gpus": sum(gpu["healthy"] for gpu in snapshot["gpus"])}
 
-    @app.get("/gpus")
+    legacy = APIRouter()
+
+    @legacy.get("/gpus")
     def gpus(request: Request) -> list[dict]:
         return request.app.state.simulator.snapshot()["gpus"]
 
-    @app.get("/models")
+    @legacy.get("/models")
     def models() -> list[dict]:
         return [asdict(model) for model in MODELS.values()]
 
-    @app.get("/jobs")
+    @legacy.get("/jobs")
     def jobs(request: Request) -> list[dict]:
         return request.app.state.simulator.snapshot()["jobs"]
 
-    @app.post("/jobs", status_code=201)
+    @legacy.post("/jobs", status_code=201)
     def submit(request: Request, body: JobRequest) -> dict:
         return asdict(request.app.state.simulator.submit(**body.model_dump()))
 
-    @app.post("/schedule")
+    @legacy.post("/schedule")
     def schedule(request: Request, body: ScheduleRequest) -> dict:
         return request.app.state.simulator.schedule(body.strategy, body.advance_ms)
 
-    @app.post("/gpus/{gpu_id}/health")
+    @legacy.post("/gpus/{gpu_id}/health")
     def gpu_health(request: Request, gpu_id: str, body: HealthRequest) -> dict:
         try:
             return request.app.state.simulator.set_health(gpu_id, body.healthy)
         except KeyError:
             raise HTTPException(status_code=404, detail="unknown simulated GPU") from None
 
-    @app.get("/decisions")
-    @app.get("/events")
+    @legacy.get("/decisions")
+    @legacy.get("/events")
     def history(
         request: Request, after: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -160,7 +181,22 @@ def create_app(
             decisions=request.url.path.endswith("/decisions"), after=after, limit=limit
         )
 
-    @app.get("/observability/finops")
+    if combined:
+        app.include_router(legacy)
+
+    @app.get("/ready")
+    def ready(request: Request) -> dict:
+        state = request.app.state
+        if state.inference and (state.inference.closing or any(task.done() for task in state.inference.workers)):
+            raise HTTPException(503, "inference dispatcher is offline")
+        if state.recovery_task and state.recovery_task.done():
+            raise HTTPException(503, "recovery worker is offline")
+        if state.kube:
+            observation = state.kube.state("reconciliation")
+            if not observation or not observation["ok"]:
+                raise HTTPException(503, "lab reconciliation is not ready")
+        return {"status": "ready", "role": role}
+
     def finops(request: Request) -> dict:
         policy = request.app.state.observability
         if policy is None:
@@ -169,20 +205,24 @@ def create_app(
         recovery = request.app.state.recovery
         return estimate(engine.snapshot(), engine.config, policy, recovery.snapshot() if recovery else None)
 
+    if role != "inference":
+        app.add_api_route("/observability/finops", finops, methods=["GET"])
+
     @app.get("/metrics")
     async def metrics(request: Request) -> Response:
-        simulation = _metrics(request.app.state.simulator.snapshot())
-        inference = generate_latest(request.app.state.inference.registry)
-        engine = request.app.state.advanced
-        advanced_snapshot = await asyncio.to_thread(engine.snapshot)
-        advanced = advanced_metrics(advanced_snapshot)
+        state = request.app.state
+        simulation = _metrics(state.simulator.snapshot()) if state.simulator else b""
+        inference = generate_latest(state.inference.registry) if state.inference else b""
+        engine = state.advanced
+        advanced_snapshot = await asyncio.to_thread(engine.snapshot) if engine else None
+        advanced = advanced_metrics(advanced_snapshot) if engine else b""
         kube = request.app.state.kube
         lab_metrics = await asyncio.to_thread(kube.metrics) if kube else b""
         recovery = request.app.state.recovery
         reliability = await asyncio.to_thread(recovery_metrics, recovery) if recovery else b""
         policy = request.app.state.observability
         observed = b""
-        if policy:
+        if policy and engine:
             def render_observability():
                 return observability_metrics(advanced_snapshot, engine.config, policy,
                     recovery.snapshot() if recovery else None, recovery.observations() if recovery else None,

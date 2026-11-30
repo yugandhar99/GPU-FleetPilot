@@ -86,7 +86,6 @@ class Kubernetes:
 
     def __init__(self, kubeconfig: str | Path):
         from kubernetes import client
-        from kubernetes.client.exceptions import ApiException
         from kubernetes.config.kube_config import FileOrData
         import yaml
 
@@ -97,6 +96,23 @@ class Kubernetes:
         configuration.host = endpoint
         configuration.ssl_ca_cert = FileOrData({"ca-data": ca}, "ca").as_file()
         configuration.api_key["authorization"] = f"Bearer {token}"
+        self.connect(configuration)
+
+    @classmethod
+    def in_cluster(cls, namespace_uid):
+        from kubernetes import client, config
+
+        instance = cls.__new__(cls)
+        instance.namespace_uid = str(UUID(namespace_uid))
+        configuration = client.Configuration()
+        config.load_incluster_config(client_configuration=configuration)
+        instance.connect(configuration)
+        return instance
+
+    def connect(self, configuration):
+        from kubernetes import client
+        from kubernetes.client.exceptions import ApiException
+
         configuration.proxy = None
         configuration.retries = 0
         self.api = client.ApiClient(configuration)

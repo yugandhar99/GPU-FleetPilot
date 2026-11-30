@@ -60,7 +60,7 @@ async def runtime(app, path, config, policy):
             except TimeoutError:
                 continue
 
-    task = asyncio.create_task(run())
+    task = app.state.recovery_task = asyncio.create_task(run())
     try:
         yield
     finally:
@@ -146,7 +146,8 @@ async def failures(request: Request, after: int = Query(0, ge=0), limit: int = Q
     kube = request.app.state.kube
     synthetic = await asyncio.to_thread(store.history, after, limit)
     kubernetes = await asyncio.to_thread(kube.history, "failures", after, limit) if kube else []
-    online = request.app.state.inference.history.breaker_history(after, limit)
+    inference = request.app.state.inference
+    online = inference.history.breaker_history(after, limit) if inference else []
     return {"synthetic": synthetic, "kubernetes": kubernetes, "online_breakers": online}
 
 
@@ -155,8 +156,9 @@ async def incidents(request: Request, limit: int = Query(100, ge=1, le=500), off
     store = service(request)
     snap = await asyncio.to_thread(store.snapshot)
     dead = [public(job) for job in snap["jobs"].values() if job["status"] == "dead_letter"]
+    inference = request.app.state.inference
     return {"synthetic_metrics": summarize(snap), "synthetic_dead_letters": dead[offset:offset + limit],
-            "inference_dead_letters": request.app.state.inference.history.dead_letters(limit, offset)}
+            "inference_dead_letters": inference.history.dead_letters(limit, offset) if inference else []}
 
 
 @router.post("/incidents/{identifier}/review")
@@ -164,8 +166,11 @@ async def review(request: Request, identifier: str, body: Review):
     service(request)
     if not body.confirm:
         raise HTTPException(400, "explicit review confirmation required")
+    inference = request.app.state.inference
+    if inference is None:
+        raise HTTPException(503, "inference history is owned by the inference process")
     try:
-        return request.app.state.inference.history.review(identifier, body.evidence)
+        return inference.history.review(identifier, body.evidence)
     except KeyError as error:
         raise HTTPException(404, "unknown inference workload") from error
     except ValueError as error:
