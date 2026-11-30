@@ -214,3 +214,37 @@ def test_failed_pod_reconciles_after_restart_and_fails_over(client, tmp_path, mo
     finally:
         cleanup(service, client)
     assert all(node["free"] == 2 for node in service.state("cluster")["nodes"])
+
+
+def test_successful_pod_after_pending_deadline_waits_for_job_completion(client, tmp_path, monkeypatch):
+    path = tmp_path / "long-running.sqlite"
+    service = Controller(path, Engine(path), client, Policy(pending_timeout=5))
+    original = client.snapshot
+    hidden = False
+
+    def snapshot(owner):
+        nonlocal hidden
+        nodes, jobs, pods = original(owner)
+        # Exercise one poll of the real API's successful Pod and delayed Job condition.
+        if not hidden and any(pod.get("status", {}).get("phase") == "Succeeded"
+                              and pod["metadata"].get("labels", {}).get(OWNER) == owner for pod in pods):
+            for job in jobs:
+                conditions = job.get("status", {}).get("conditions", [])
+                job.setdefault("status", {})["conditions"] = [item for item in conditions if item["type"] != "Complete"]
+            hidden = True
+        return nodes, jobs, pods
+
+    monkeypatch.setattr(client, "snapshot", snapshot)
+    try:
+        job = service.submit(workload("long-running", seconds=7))
+
+        def complete():
+            service.reconcile()
+            observed = service.get(job["id"])
+            return observed if observed["status"] == "completed" else None
+
+        result = wait_for(complete)
+        assert hidden
+        assert result["result"] == {"kind": "synthetic", "attempt": 1}
+    finally:
+        cleanup(service, client)

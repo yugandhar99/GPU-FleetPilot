@@ -26,6 +26,8 @@ from .kube.api import router as kube_router, runtime as kube_runtime
 from .kube.controller import Controller
 from .reliability.api import policy_from_env, router as recovery_router, runtime as recovery_runtime
 from .reliability.metrics import exposition as recovery_metrics
+from .observability.finops import Policy as ObservabilityPolicy, estimate
+from .observability.metrics import exposition as observability_metrics
 from .scheduler import Strategy
 from .simulator import Simulator
 
@@ -83,13 +85,17 @@ def create_app(
         config = advanced_config or (AdvancedConfig.model_validate_json(raw_advanced) if raw_advanced else None)
         app.state.advanced = Engine(db_path, config)
         recovery_policy = policy_from_env()
+        raw_observability = os.environ.get("FLEETPILOT_OBSERVABILITY")
+        app.state.observability = ObservabilityPolicy.model_validate_json(raw_observability) if raw_observability else None
+        if app.state.observability and app.state.observability.rates.keys() - app.state.advanced.config.gpus.keys():
+            raise ValueError("observability rates must reference configured profiles")
         try:
             for config in configs:
                 provider_db = db_path.with_name(db_path.name + f".{config.id}.sqlite")
                 providers.append(SimulatorBackend(config, provider_db) if config.kind == "simulator"
                                  else OpenAIBackend(config))
             inference = InferenceService(db_path, providers, queue_limit=inference_queue,
-                                         concurrency=inference_concurrency, breaker_policy=recovery_policy)
+                                         concurrency=inference_concurrency, breaker_policy=recovery_policy, telemetry_policy=app.state.observability)
             app.state.inference = inference
             await inference.start()
             async with (kube_runtime(app, db_path, app.state.advanced, kube_controller),
@@ -154,16 +160,35 @@ def create_app(
             decisions=request.url.path.endswith("/decisions"), after=after, limit=limit
         )
 
+    @app.get("/observability/finops")
+    def finops(request: Request) -> dict:
+        policy = request.app.state.observability
+        if policy is None:
+            raise HTTPException(503, "observability mode is disabled")
+        engine = request.app.state.advanced
+        recovery = request.app.state.recovery
+        return estimate(engine.snapshot(), engine.config, policy, recovery.snapshot() if recovery else None)
+
     @app.get("/metrics")
     async def metrics(request: Request) -> Response:
         simulation = _metrics(request.app.state.simulator.snapshot())
         inference = generate_latest(request.app.state.inference.registry)
-        advanced = advanced_metrics(request.app.state.advanced.snapshot())
+        engine = request.app.state.advanced
+        advanced_snapshot = await asyncio.to_thread(engine.snapshot)
+        advanced = advanced_metrics(advanced_snapshot)
         kube = request.app.state.kube
         lab_metrics = await asyncio.to_thread(kube.metrics) if kube else b""
         recovery = request.app.state.recovery
         reliability = await asyncio.to_thread(recovery_metrics, recovery) if recovery else b""
-        return Response(simulation + inference + advanced + lab_metrics + reliability,
+        policy = request.app.state.observability
+        observed = b""
+        if policy:
+            def render_observability():
+                return observability_metrics(advanced_snapshot, engine.config, policy,
+                    recovery.snapshot() if recovery else None, recovery.observations() if recovery else None,
+                    kube.observations(policy.kube_stalled_seconds) if kube else None)
+            observed = await asyncio.to_thread(render_observability)
+        return Response(simulation + inference + advanced + lab_metrics + reliability + observed,
                         media_type=CONTENT_TYPE_LATEST)
 
     return app

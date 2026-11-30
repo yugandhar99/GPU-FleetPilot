@@ -571,3 +571,38 @@ def test_synthetic_benchmark_compares_the_same_burst():
     assert scaled["makespan_seconds"] == 18
     assert fixed["queue_job_seconds"] > scaled["queue_job_seconds"]
     assert scaled["assumed_binding_seconds"] == 0
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_pod_success_waits_for_job_complete_after_pending_deadline(setup, restart):
+    fake, build = setup
+    controller = build(pending_timeout=2)
+    job = submit_and_reconcile(controller)
+    fake.pod(job["name"], phase="Running", actual="a")
+    controller.reconcile()
+    fake.time += 5
+    fake.pods[job["name"]]["status"]["phase"] = "Succeeded"
+    controller.reconcile()
+    current = controller.get(job["id"])
+    assert current["status"] == "pending"
+    assert current["pending_reason"] == "awaiting_job_completion"
+    assert current["result"] is None and not fake.deletions
+    if restart:
+        controller = build(pending_timeout=2)
+    fake.time += 1
+    fake.condition(job["name"], "Complete")
+    controller.reconcile()
+    assert controller.get(job["id"])["result"] == {"kind": "synthetic", "attempt": 1}
+    assert len(fake.creations) == 1
+
+
+def test_missing_job_complete_condition_expiry_still_drains(setup):
+    fake, build = setup
+    controller = build(pending_timeout=2)
+    job = submit_and_reconcile(controller)
+    fake.pod(job["name"], phase="Succeeded", actual="a")
+    controller.reconcile()
+    fake.time += 2
+    controller.reconcile()
+    assert controller.get(job["id"])["status"] == "draining"
+    assert controller.get(job["id"])["reason"] == "job_completion_timeout"

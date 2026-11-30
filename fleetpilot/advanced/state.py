@@ -93,6 +93,8 @@ class GPU:
     model_evictions: int = 0
     model_loads: int = 0
     model_load_ms: int = 0
+    prefill_work_tokens: int = 0
+    decode_work_tokens: int = 0
 
     def dump(self) -> dict:
         return {**{key: value for key, value in vars(self).items()

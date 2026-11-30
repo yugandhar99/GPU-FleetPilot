@@ -232,6 +232,8 @@ class Recovery:
                     if memory is None:
                         continue
                     gpu["blocks"] = [asdict(block) for block in memory.blocks]
+                    if job["last_gpu"] and job["last_gpu"] != name:
+                        state["failovers"] = state.get("failovers", 0) + 1
                     job.update(status="running", attempt=job["attempt"] + 1, gpu=name, worker=worker,
                                expires=now + self.policy.lease, started=now,
                                queue_seconds=job["queue_seconds"] + now - job.get("queued_at", job["created"]))
@@ -253,6 +255,7 @@ class Recovery:
             if not self.valid(job, lease, now):
                 raise Conflict("worker lease is stale")
             job["expires"] = now + self.policy.lease
+            job["heartbeats"] = job.get("heartbeats", 0) + 1
             if checkpoint is not None:
                 if checkpoint == job["progress"]:
                     return job
@@ -272,10 +275,26 @@ class Recovery:
                     self.event(db, now, "result_committed", job=job["id"], attempt=job["attempt"])
             return job
 
+    def observations(self):
+        from collections import Counter
+
+        with self.transaction(write=False) as db:
+            # Count discrete injected signals and lease/deadline triggers once; a
+            # single GPU fault can invalidate multiple workload attempts.
+            rows = db.execute("""SELECT CASE WHEN json_extract(data,'$.kind')='health'
+                               THEN json_extract(data,'$.signal') ELSE json_extract(data,'$.reason') END
+                               FROM recovery_events WHERE json_extract(data,'$.signal') IS NOT NULL
+                               OR json_extract(data,'$.reason') IN ('worker_lease_expired','workload_deadline')""")
+            return Counter(reason for (reason,) in rows)
+
     def snapshot(self):
         with self.transaction(write=False) as db:
             state = self.read(db)
+        now = self.clock()
+        running = [job for job in state["jobs"].values() if job["status"] == "running"]
+        expired = sum(job["expires"] <= now for job in running)
         return {"source": "synthetic", "jobs": state["jobs"], "rejected": state["rejected"],
+                "failovers": state.get("failovers", 0), "lease_counts": {"live": len(running) - expired, "expired": expired},
                 "rejected_by_tenant": state.get("rejected_by_tenant", {}),
                 "accelerators": {name: {**gpu["health"], **self.memory(name, gpu).stats(self.config.page_mib)}
                                  for name, gpu in state["gpus"].items()}}

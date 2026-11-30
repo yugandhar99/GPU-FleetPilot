@@ -350,6 +350,8 @@ class Engine:
                 job.prefilled += count
                 prefill_used += count
                 self._charge(state, job.tenant, count / spec.prefill_tokens)
+        gpu.prefill_work_tokens += prefill_used
+        gpu.decode_work_tokens += decode_used
         gpu.compute += (prefill_used / spec.prefill_tokens + decode_used / spec.decode_tokens) / 2
 
     def _expire(self, state: State, until: int) -> None:
@@ -508,10 +510,13 @@ class Engine:
                 "peak_allocated_mib": gpu.peak_allocated_mib, "peak_fragmented_mib": gpu.peak_fragmented_mib,
                 "placement_memory_denials": gpu.placement_memory_denials,
                 "busy_fraction": gpu.busy_ticks / ticks if ticks else 0.0,
+                "busy_seconds": gpu.busy_ticks * self.config.tick_ms / 1000,
                 "compute_utilization": gpu.compute / ticks if ticks else 0.0,
                 "estimated_cost_usd": gpu.busy_ticks * self.config.tick_ms * spec.hourly_usd / 3_600_000,
                 "model_loads": gpu.model_loads, "model_load_ms": gpu.model_load_ms,
                 "model_evictions": gpu.model_evictions,
+                "prefill_work_tokens": gpu.prefill_work_tokens, "decode_work_tokens": gpu.decode_work_tokens,
+                "overlapped_slot_seconds": (gpu.batch_slots_ticks - gpu.batch_ticks) * self.config.tick_ms / 1000,
                 "cache": {"hits": gpu.cache_hits, "lookups": gpu.cache_lookups, "cached_prefixes": len(gpu.cache),
                           "idle_pages": sum(item.pages for item in gpu.cache.values()),
                           "active_pages": memory["categories_mib"]["kv"] // self.config.page_mib

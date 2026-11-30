@@ -15,6 +15,7 @@ from prometheus_client import CollectorRegistry, Counter as MetricCounter, Gauge
 
 from fleetpilot.scheduler import placement_score
 from fleetpilot.reliability.health import initial, observe
+from fleetpilot.observability.metrics import Online
 
 from .backends import Backend, Discovery, MAX_OUTPUT_BYTES, ProviderError
 from .history import History
@@ -71,7 +72,7 @@ class InferenceService:
     def __init__(
         self, path: Path, backends: Sequence[Backend], *, queue_limit: int = 128,
         concurrency: int = 32, tenant_outstanding: int = 128, tenant_running: int = 8,
-        retries: int = 2, aging_s: float = 0.25, probe_interval: float = 0.5, breaker_policy=None,
+        retries: int = 2, aging_s: float = 0.25, probe_interval: float = 0.5, breaker_policy=None, telemetry_policy=None,
     ):
         if (not backends or len(backends) > 16 or len({b.config.id for b in backends}) != len(backends)
                 or not 1 <= queue_limit <= 1024 or not 1 <= concurrency <= 64
@@ -99,6 +100,7 @@ class InferenceService:
         self.workers: list[asyncio.Task] = []
         self.closing = False
         self.registry = CollectorRegistry()
+        self.telemetry = Online(telemetry_policy, self.registry) if telemetry_policy else None
         self.queue_metric = Gauge("fleetpilot_inference_queue", "Queued live inference jobs", registry=self.registry)
         self.ready_metric = Gauge("fleetpilot_inference_backend_ready", "Backend accepts new inference",
                                   ["backend"], registry=self.registry)
@@ -213,6 +215,17 @@ class InferenceService:
         return count
 
     def submit(self, request: InferenceRequest, key: str | None) -> tuple[dict, Pending | None, bool]:
+        try:
+            result = self._submit(request, key)
+        except AdmissionError:
+            if self.telemetry:
+                self.telemetry.requests.labels("rejected").inc()
+            raise
+        if self.telemetry:
+            self.telemetry.requests.labels("accepted" if result[2] else "duplicate").inc()
+        return result
+
+    def _submit(self, request: InferenceRequest, key: str | None) -> tuple[dict, Pending | None, bool]:
         digest = sha256(request.model_dump_json().encode()).hexdigest() if key else None
         if key and (existing := self.history.match(request.tenant, key)):
             row, old_digest = existing
@@ -284,6 +297,8 @@ class InferenceService:
         if quarantine:
             self.quarantined[quarantine] = error or "unknown_execution"
             self.ready_metric.labels(quarantine).set(0)
+        if self.telemetry:
+            self.telemetry.finish(row)
         self.latency.observe(row["latency_ms"] / 1000)
         self.wait.observe(row["queue_wait_ms"] / 1000)
         if row["ttft_ms"] is not None:
@@ -423,6 +438,8 @@ class InferenceService:
                     job.queued_at = now
                     self.history.save(job.row, "retry_scheduled", {"backend": config.id, "reason": error.code,
                                                                   "backoff_ms": backoff * 1000})
+                    if self.telemetry:
+                        self.telemetry.retries.inc()
                     return
             if not safe:
                 job.row["estimated_cost_usd"] += (now - started) * config.hourly_usd / 3600

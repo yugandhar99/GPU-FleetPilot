@@ -125,6 +125,7 @@ class Controller:
         elif job.get("cancel_requested"):
             job.update(status="cancelled", finished_at=now)
         elif job["attempt"] <= self.policy.retries:
+            job.pop("success_observed_at", None)
             if self.policy.recovery:
                 job["last_node"] = job.get("node")
             job.update(status="queued", name=None, uid=None, node=None, submitted_at=None, scheduled_at=None,
@@ -198,6 +199,15 @@ class Controller:
         if remote["metadata"].get("deletionTimestamp"):
             job.update(status="draining", reason="job_deleting")
             return
+        # Kubernetes can publish Pod success before its Job controller publishes
+        # Complete. Give that handoff its own bounded observation window.
+        if any(pod.get("status", {}).get("phase") == "Succeeded" for pod in pods):
+            job.setdefault("success_observed_at", now)
+        if "success_observed_at" in job:
+            job.update(status="pending", pending_reason="awaiting_job_completion")
+            if now - job["success_observed_at"] >= self.policy.pending_timeout:
+                job.update(status="draining", reason="job_completion_timeout")
+            return
         active_pods = [pod for pod in pods if live(pod)]
         running = any(pod["status"]["phase"] == "Running" for pod in active_pods if "phase" in pod.get("status", {}))
         job["status"] = "running" if running else "pending"
@@ -219,6 +229,8 @@ class Controller:
         except Exception as error:
             with self.transaction() as db:
                 self._put(db, "reconciliation", {"at": self.clock(), "ok": False, "error": type(error).__name__})
+                failures = self._get(db, "reconciliation_failures") or 0
+                self._put(db, "reconciliation_failures", failures + 1)
             raise
         with self.transaction() as db:
             self._put(db, "reconciliation", {"at": self.clock(), "ok": True})
@@ -348,6 +360,26 @@ class Controller:
             rows = db.execute("SELECT id,data FROM kube_events WHERE kind=? AND id>? ORDER BY id LIMIT ?",
                               (kind, after, limit))
             return [{"id": row[0], **json.loads(row[1])} for row in rows]
+
+    def observations(self, stalled_seconds):
+        with self.transaction(write=False) as db:
+            now = self.clock()
+            cluster = self._get(db, "cluster") or {"nodes": []}
+            nodes = cluster["nodes"]
+            jobs = [json.loads(row[0]) for row in db.execute("SELECT data FROM kube_jobs")]
+            failures = db.execute("""SELECT COUNT(*) FROM kube_events WHERE kind='failures'
+                AND json_extract(data,'$.category') IN ('pod_failed','job_failed','crash_loop_backoff')""").fetchone()[0]
+            failovers = db.execute("""SELECT COUNT(*) FROM kube_events WHERE kind='decisions'
+                AND json_extract(data,'$.avoided_failed_node') IS NOT NULL""").fetchone()[0]
+            return {"advertised": sum(node["slots"] for node in nodes),
+                    "consumed": sum(node["used"] for node in nodes), "free": sum(node["free"] for node in nodes),
+                    "stalled": sum(job["status"] in {"reserved", "pending"}
+                                   and now - job.get("success_observed_at", job["submitted_at"]) >= stalled_seconds
+                                   for job in jobs),
+                    "job_failures": failures, "retries": sum(max(0, job["attempt"] - 1) for job in jobs),
+                    "reconciliation_failures": self._get(db, "reconciliation_failures") or 0,
+                    "failovers": failovers,
+                    "recovery_seconds": [job["recovery_seconds"] for job in jobs if "recovery_seconds" in job]}
 
     def metrics(self):
         from prometheus_client import CollectorRegistry, Gauge, generate_latest
