@@ -48,3 +48,5 @@ Prometheus and Alertmanager are on their current stable upstream releases checke
 | CVE-2026-28377 | Grafana embedded Tempo `v1.5.1-0.20260910130453-bcfe9f230c1d` | `2.10.3` | Sensitive configuration disclosure. This Compose lab has no Tempo or S3 configuration. |
 
 Local controls reduce some exposure. All remaining HIGH occurrences continue to block the security gate. Recheck patched upstream images and Debian advisories before any container publication.
+
+The hosted scan of `d12c593` confirmed the same blocking counts. The follow-up check found that the current Python slim Trixie tag still resolves to the pinned digest and that the rebuilt API image has no additional upgrades in its signed Debian feeds. The reviewed stable Prometheus, Alertmanager, and Grafana releases match the Compose pins. No additional image updates were selected, and the scanner and release gate continue to report and block all HIGH findings. [Hosted security run](https://github.com/yugandhar99/GPU-FleetPilot/actions/runs/46372147759)
