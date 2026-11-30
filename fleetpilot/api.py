@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+import json
 import logging
 import os
 from pathlib import Path
@@ -13,6 +14,10 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Gauge, gen
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from .catalog import MODELS
+from .inference.api import InferenceBodyLimit, router as inference_router
+from .inference.backends import Backend, OpenAIBackend, SimulatorBackend
+from .inference.schema import BackendConfig
+from .inference.service import InferenceService
 from .scheduler import Strategy
 from .simulator import Simulator
 
@@ -48,15 +53,42 @@ class HealthRequest(Payload):
 def create_app(
     path: str | Path = "fleetpilot.sqlite", *, fleet: dict[str, str] | None = None,
     outstanding_limit: int = 64, running_limit: int = 4,
+    inference_configs: list[BackendConfig] | None = None,
+    inference_queue: int = 128, inference_concurrency: int = 32,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         logging.getLogger("fleetpilot.simulator").setLevel(logging.INFO)
         app.state.simulator = Simulator(path, fleet, outstanding_limit=outstanding_limit,
                                        running_limit=running_limit)
-        yield
+        configs = inference_configs
+        if configs is None:
+            raw = os.environ.get("FLEETPILOT_BACKENDS")
+            configs = ([BackendConfig.model_validate(item) for item in json.loads(raw)]
+                       if raw else [BackendConfig(id="sim", kind="simulator")])
+        providers: list[Backend] = []
+        db_path = Path(path).resolve()
+        inference = None
+        try:
+            for config in configs:
+                provider_db = db_path.with_name(db_path.name + f".{config.id}.sqlite")
+                providers.append(SimulatorBackend(config, provider_db) if config.kind == "simulator"
+                                 else OpenAIBackend(config))
+            inference = InferenceService(db_path, providers, queue_limit=inference_queue,
+                                         concurrency=inference_concurrency)
+            app.state.inference = inference
+            await inference.start()
+            yield
+        finally:
+            if inference is not None:
+                await inference.close()
+            else:
+                for provider in providers:
+                    await provider.close()
 
-    app = FastAPI(title="GPU FleetPilot", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="GPU FleetPilot", version="0.2.0", lifespan=lifespan)
+    app.add_middleware(InferenceBodyLimit)
+    app.include_router(inference_router)
 
     @app.get("/health")
     def health(request: Request) -> dict:
@@ -102,8 +134,10 @@ def create_app(
         )
 
     @app.get("/metrics")
-    def metrics(request: Request) -> Response:
-        return Response(_metrics(request.app.state.simulator.snapshot()), media_type=CONTENT_TYPE_LATEST)
+    async def metrics(request: Request) -> Response:
+        simulation = _metrics(request.app.state.simulator.snapshot())
+        inference = generate_latest(request.app.state.inference.registry)
+        return Response(simulation + inference, media_type=CONTENT_TYPE_LATEST)
 
     return app
 
