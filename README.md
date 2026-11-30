@@ -4,6 +4,14 @@
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
+## Stage 3 advanced GPU simulation
+
+The `/advanced` API adds a VRAM ledger, model residency, tenant-scoped paged KV caching, token-level batching, priority aging, checkpointing, and simulated failure recovery. It uses a separate logical clock and fleet so existing routes preserve their behavior. The simulator reports synthetic GPU measurements and requires no actual accelerator.
+
+- [GPU memory and KV accounting](docs/GPU_MEMORY.md)
+- [Continuous batching, API walkthrough, and measured comparisons](docs/CONTINUOUS_BATCHING.md)
+- [Model placement, eviction, and recovery](docs/MODEL_PLACEMENT.md)
+
 ## Stage 2 local inference
 
 FleetPilot can send chat requests to a localhost llama.cpp server through its OpenAI-compatible API. A standalone mock HTTP server provides synthetic responses for testing. vLLM uses the same local HTTP contract and is optional. The default configuration uses the deterministic Stage 1 simulator.

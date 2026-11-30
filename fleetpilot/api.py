@@ -13,6 +13,9 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Gauge, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from .advanced.api import metrics as advanced_metrics, router as advanced_router
+from .advanced.engine import Engine
+from .advanced.schema import Config as AdvancedConfig
 from .catalog import MODELS
 from .inference.api import InferenceBodyLimit, router as inference_router
 from .inference.backends import Backend, OpenAIBackend, SimulatorBackend
@@ -55,6 +58,7 @@ def create_app(
     outstanding_limit: int = 64, running_limit: int = 4,
     inference_configs: list[BackendConfig] | None = None,
     inference_queue: int = 128, inference_concurrency: int = 32,
+    advanced_config: AdvancedConfig | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -69,6 +73,9 @@ def create_app(
         providers: list[Backend] = []
         db_path = Path(path).resolve()
         inference = None
+        raw_advanced = os.environ.get("FLEETPILOT_ADVANCED_CONFIG")
+        config = advanced_config or (AdvancedConfig.model_validate_json(raw_advanced) if raw_advanced else None)
+        app.state.advanced = Engine(db_path, config)
         try:
             for config in configs:
                 provider_db = db_path.with_name(db_path.name + f".{config.id}.sqlite")
@@ -86,9 +93,10 @@ def create_app(
                 for provider in providers:
                     await provider.close()
 
-    app = FastAPI(title="GPU FleetPilot", version="0.2.0", lifespan=lifespan)
-    app.add_middleware(InferenceBodyLimit)
+    app = FastAPI(title="GPU FleetPilot", version="0.3.0", lifespan=lifespan)
+    app.add_middleware(InferenceBodyLimit, paths=("/inference/chat", "/inference/jobs", "/advanced/jobs"))
     app.include_router(inference_router)
+    app.include_router(advanced_router)
 
     @app.get("/health")
     def health(request: Request) -> dict:
@@ -137,7 +145,8 @@ def create_app(
     async def metrics(request: Request) -> Response:
         simulation = _metrics(request.app.state.simulator.snapshot())
         inference = generate_latest(request.app.state.inference.registry)
-        return Response(simulation + inference, media_type=CONTENT_TYPE_LATEST)
+        advanced = advanced_metrics(request.app.state.advanced.snapshot())
+        return Response(simulation + inference + advanced, media_type=CONTENT_TYPE_LATEST)
 
     return app
 
