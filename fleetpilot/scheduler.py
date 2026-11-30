@@ -16,6 +16,21 @@ class Strategy(StrEnum):
     BALANCED = "balanced"
 
 
+def placement_score(
+    strategy: Strategy, identifier: str, *, load: float, slots: int, runtime: float,
+    cost: float, remaining_ms: float, pressure: float,
+) -> tuple[float | str, ...]:
+    scores = {
+        Strategy.FIRST_FIT: (),
+        Strategy.LEAST_LOADED: (load, -slots),
+        Strategy.COST_AWARE: (cost, runtime),
+        Strategy.LATENCY_AWARE: (runtime, cost),
+        Strategy.BALANCED: (0.50 * runtime / remaining_ms +
+                            0.30 * cost / 0.001 + 0.20 * pressure,),
+    }
+    return (*scores[strategy], identifier)
+
+
 def duration(profile: Profile, model: Model, jobs: list[Job], warm: bool) -> tuple[int, int]:
     load = 0 if warm else ceil(model.load_ms / profile.speed)
     inference = ceil(model.base_ms * max(job.units for job in jobs) *
@@ -73,14 +88,11 @@ def evaluate(
     elif finish > job.deadline:
         reason = "projected_slo_miss"
 
-    scores = {
-        Strategy.FIRST_FIT: (),
-        Strategy.LEAST_LOADED: (resident_mib / profile.memory_mib, -profile.slots),
-        Strategy.COST_AWARE: (cost, runtime),
-        Strategy.LATENCY_AWARE: (runtime, cost),
-        Strategy.BALANCED: (0.50 * runtime / (job.deadline - now) +
-                            0.30 * cost / 0.001 + 0.20 * used_mib / profile.memory_mib,),
-    }
+    score = placement_score(
+        strategy, gpu.id, load=resident_mib / profile.memory_mib, slots=profile.slots,
+        runtime=runtime, cost=cost, remaining_ms=job.deadline - now,
+        pressure=used_mib / profile.memory_mib,
+    )
     return Candidate(gpu.id, reason, warm, used_mib, profile.memory_mib,
                      profile.slots - len(gpu.active) if gpu.healthy else 0,
-                     tuple(evict), runtime, finish, cost, (*scores[strategy], gpu.id))
+                     tuple(evict), runtime, finish, cost, score)
