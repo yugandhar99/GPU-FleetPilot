@@ -1,13 +1,21 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 (proposed source-only milestone)
 
-- Stage 8 shares verified Debian security updates between the API and notification bridge, pins Grafana 13.3.2, and requires the full security scan before release artifact preparation.
-- Added reproducible performance evidence for mock HTTP concurrency, synthetic batching and recovery, and dedicated Kind scheduling and autoscaling.
-- Expanded the portfolio architecture and operational documentation. Added the security review, publication checklist, and draft release notes.
+This GitHub source milestone is pending final approval. The Python package remains at `0.3.0`, Helm `appVersion` at `0.3.0`, and the Helm chart at `0.7.0`.
+
+- Added CPU-based GPU scheduling simulation with compatibility-aware placement, modeled VRAM, model residency, tenant-scoped paged KV cache, and token-level continuous batching.
+- Added local inference routing with streaming, deadlines, cancellation, durable idempotency, and a reproducible mock HTTP benchmark.
+- Added a dedicated Kind lab for real Kubernetes scheduling of CPU Jobs against virtual accelerator slots, with reconciliation, bounded autoscaling, and recovery.
+- Added Prometheus metrics, Alertmanager rules, Grafana dashboards, and illustrative FinOps for utilization, capacity reuse, and failure costs.
+- Documented benchmarks, screenshots, licensing, third-party notices, and release limitations. Physical NVIDIA GPU execution and real-model serving performance are outside the validated scope.
+- Verified hosted CI and CodeQL on main at `0f09bac`. The full security gate remains enabled and blocks container publication on 19 HIGH monitoring-image occurrences.
+
+[Draft release notes](docs/RELEASE_v1.0.0.md) · [Publication checklist](docs/PUBLICATION.md)
 
 ## Prior local milestones
 
+- Stage 8 added security remediation, reproducible performance evidence, and source publication documentation.
 - Stage 7 added nonroot Docker runtime targets, delivery Compose, Helm, Terraform, and CI and security workflows.
 - Stage 6 added local metrics, dashboards, alert tests, and illustrative FinOps.
 - Stages 4–5 added Kind virtual accelerator workloads, autoscaling, Kubernetes reconciliation, and synthetic fault recovery.
