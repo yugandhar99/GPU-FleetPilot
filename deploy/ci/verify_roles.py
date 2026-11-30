@@ -1,4 +1,4 @@
-"""Probe each local role image and restart the synthetic recovery worker."""
+"""Probe each local role image and recover after a synthetic worker crash."""
 
 import subprocess
 from time import monotonic, sleep
@@ -51,10 +51,16 @@ def main():
 
                     def status(expected):
                         current = api.get(f"/reliability/workloads/{job['id']}").raise_for_status().json()
+                        if current["status"] == "dead_letter":
+                            events = api.get("/reliability/failures").raise_for_status().json()
+                            raise RuntimeError(f"synthetic workload exhausted recovery: {current!r}; {events!r}")
                         return current if current["status"] == expected else None
 
                     wait(lambda: status("running"))
-                    docker("restart", "--time", "20", container)
+                    docker("kill", container)
+                    docker("start", container)
+                    address = docker("port", container, "8000/tcp")
+                    api.base_url = f"http://{address}"
                     result = wait(lambda: status("completed"))
                     assert result["attempt"] == 2 and result["result"]["kind"] == "synthetic"
                     print(f"Synthetic workload resumed after worker restart, attempt 2, "

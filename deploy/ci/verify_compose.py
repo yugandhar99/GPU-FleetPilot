@@ -51,10 +51,14 @@ def main():
         dashboards = [uid for uid in ("gpu-fleet-health", "inference-performance", "gpu-reliability", "gpu-finops")
                       if grafana.get(f"/api/dashboards/uid/{uid}").is_success]
         assert len(dashboards) == 4
+        datasource = grafana.get("/api/datasources/proxy/uid/fleetpilot-prometheus/api/v1/query",
+                                 params={"query": 'up{job="fleetpilot"}'}).raise_for_status().json()
+        assert [item["value"][1] for item in datasource["data"]["result"]] == ["1"]
         estimate = wait(lambda: prom.get("/api/v1/query", params={"query": "fleetpilot_finops_cost_per_request_usd"})
                         .raise_for_status().json()["data"]["result"])
         report = {"targets": health, "dashboards": dashboards, "inference_idempotency_persisted": True,
-                  "advanced_result_persisted": True, "illustrative_cost_per_request_usd": estimate[0]["value"][1]}
+                  "grafana_prometheus_query": True, "advanced_result_persisted": True,
+                  "illustrative_cost_per_request_usd": estimate[0]["value"][1]}
         output = Path("artifacts/stage7")
         output.mkdir(parents=True, exist_ok=True)
         (output / "compose-validation.json").write_text(json.dumps(report, indent=2) + "\n")

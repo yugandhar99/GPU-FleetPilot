@@ -10,7 +10,10 @@ FROM base AS runtime
 LABEL org.opencontainers.image.title="GPU FleetPilot"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app:/opt/python \
     FLEETPILOT_DB=/var/lib/fleetpilot/fleetpilot.sqlite
-RUN groupadd --gid 10001 fleetpilot \
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends --only-upgrade libzstd1=1.5.7+dfsg-1+deb13u1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 fleetpilot \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /var/lib/fleetpilot fleetpilot \
     && install -d -m 0750 -o 10001 -g 10001 /var/lib/fleetpilot
 COPY --from=dependencies /python /opt/python
