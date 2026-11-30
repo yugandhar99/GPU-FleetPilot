@@ -1,0 +1,7 @@
+apiVersion: v2
+name: fleetpilot
+description: Single-writer FleetPilot with an optional dedicated Kind virtual workload adapter
+type: application
+version: 0.7.0
+appVersion: "0.3.0"
+kubeVersion: ">=1.34.0-0"

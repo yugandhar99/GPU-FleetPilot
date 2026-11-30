@@ -1,0 +1,11 @@
+# Supply an approved image digest and an externally managed RWO claim.
+image:
+  pullPolicy: IfNotPresent
+persistence:
+  retain: true
+settings:
+  recovery: true
+  observability: true
+resources:
+  requests: {cpu: 250m, memory: 256Mi}
+  limits: {cpu: 2, memory: 768Mi}

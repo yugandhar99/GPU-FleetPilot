@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["replicaCount", "image", "persistence", "settings", "lab", "networkPolicy", "resources"],
+  "properties": {
+    "replicaCount": {"type": "integer", "enum": [1]},
+    "image": {"type": "object", "required": ["repository", "tag", "digest", "pullPolicy"], "properties": {
+      "repository": {"type": "string", "minLength": 1},
+      "tag": {"type": "string", "minLength": 1},
+      "digest": {"type": "string", "pattern": "^$|^sha256:[a-f0-9]{64}$"},
+      "pullPolicy": {"enum": ["Never", "IfNotPresent", "Always"]}
+    }},
+    "persistence": {"type": "object", "required": ["size", "retain"], "properties": {
+      "size": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$"},
+      "retain": {"type": "boolean"}, "existingClaim": {"type": "string"}, "storageClass": {"type": "string"}
+    }},
+    "settings": {"type": "object", "properties": {
+      "observability": {"type": "boolean"}, "recovery": {"type": "boolean"},
+      "backendSecret": {"type": "object", "properties": {"name": {"type": "string"}, "key": {"type": "string", "minLength": 1}}}
+    }},
+    "lab": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "namespaceUID": {"type": "string"}}},
+    "networkPolicy": {"type": "object", "properties": {
+      "enabled": {"type": "boolean"}, "kubeApiCidrs": {"type": "array", "items": {"type": "string"}},
+      "monitoringNamespace": {"type": "string"}
+    }}
+  }
+}

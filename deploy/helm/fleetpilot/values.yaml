@@ -1,0 +1,30 @@
+replicaCount: 1
+revisionHistoryLimit: 4
+image:
+  repository: gpu-fleetpilot
+  tag: stage7-local
+  digest: ""
+  pullPolicy: Never
+persistence:
+  existingClaim: ""
+  size: 1Gi
+  storageClass: ""
+  retain: true
+settings:
+  observability: true
+  recovery: false
+  backendSecret:
+    name: ""
+    key: config.json
+lab:
+  enabled: false
+  namespaceUID: ""
+networkPolicy:
+  enabled: true
+  kubeApiCidrs: []
+  monitoringNamespace: ""
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {cpu: 1, memory: 512Mi}
+nodeSelector: {}
+tolerations: []

@@ -1,0 +1,139 @@
+{{- include "fleetpilot.validate" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "fleetpilot.name" . }}
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "fleetpilot.name" . }}
+  namespace: {{ .Release.Namespace }}
+data:
+  FLEETPILOT_DB: /var/lib/fleetpilot/fleetpilot.sqlite
+  FLEETPILOT_ROLE: api
+  {{- if .Values.settings.observability }}
+  FLEETPILOT_OBSERVABILITY: '{}'
+  {{- end }}
+  {{- if .Values.settings.recovery }}
+  FLEETPILOT_RECOVERY_POLICY: '{}'
+  {{- end }}
+  {{- if .Values.lab.enabled }}
+  FLEETPILOT_KUBE_NAMESPACE_UID: {{ .Values.lab.namespaceUID | quote }}
+  FLEETPILOT_KUBE_POLICY: '{"recovery":true}'
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "fleetpilot.name" . }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "fleetpilot.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fleetpilot.selector" . | nindent 8 }}
+      annotations:
+        checksum/settings: {{ .Values | toJson | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "fleetpilot.name" . }}
+      automountServiceAccountToken: {{ .Values.lab.enabled }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 140
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: fleetpilot
+          image: {{ if .Values.image.digest }}{{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}{{ else }}{{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}{{ end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8000}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "fleetpilot.name" . }}
+          {{- if .Values.settings.backendSecret.name }}
+          env:
+            - name: FLEETPILOT_BACKENDS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.settings.backendSecret.name }}
+                  key: {{ .Values.settings.backendSecret.key }}
+          {{- end }}
+          startupProbe:
+            httpGet: {path: /ready, port: http}
+            failureThreshold: 30
+            periodSeconds: 3
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 4
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/fleetpilot}
+            - {name: temp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "fleetpilot.name" .) }}
+        - name: temp
+          emptyDir: {sizeLimit: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "fleetpilot.name" . }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "fleetpilot.selector" . | nindent 4 }}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+{{- if not .Values.persistence.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "fleetpilot.name" . }}
+  namespace: {{ .Release.Namespace }}
+  {{- if .Values.persistence.retain }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- if .Values.persistence.storageClass }}
+  storageClassName: {{ .Values.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size | quote }}
+{{- end }}

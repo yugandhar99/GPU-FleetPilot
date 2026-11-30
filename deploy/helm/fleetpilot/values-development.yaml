@@ -1,0 +1,4 @@
+# Single persistent writer with the built-in simulator.
+settings:
+  observability: true
+  recovery: false

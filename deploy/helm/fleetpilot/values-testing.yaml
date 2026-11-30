@@ -1,0 +1,10 @@
+# Set the dedicated namespace UID and API CIDRs at install time.
+lab:
+  enabled: true
+settings:
+  recovery: true
+  observability: true
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
