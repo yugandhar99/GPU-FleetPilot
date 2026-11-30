@@ -1,6 +1,6 @@
 # Publication readiness
 
-The owner confirmed that FleetPilot is independent portfolio work and authorized publication of its original source under the MIT license. GitHub setup and the public source push are separate steps. Release tagging and container publication remain out of scope. [Project license](../LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+The owner confirmed that FleetPilot is independent portfolio work and authorized publication of its original source under the MIT license. The proposed v1.0.0 GitHub source release is pending final approval. Container publication remains blocked. [Project license](../LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Source and history review
 
@@ -17,11 +17,15 @@ The four application targets and patched bridge built. The API and bridge were h
 
 Terraform formatting and validation passed. Helm lint and both profiles rendered. The patched API image completed install, upgrade, rollback, and uninstall in `gpu-fleetpilot-lab`. The controller became ready 5.35 seconds after a rollout restart, its CPU Job finished in 21.59 seconds on its first attempt, and the result survived upgrade and rollback. Uninstall removed the release and lab RBAC binding and preserved the bound PVC. Evidence is local in `artifacts/stage8/`.
 
+## Hosted verification
+
+On main at `0f09bac8a9fc2cbac2fd1735e3fa227479268532`, all seven FleetPilot verification jobs passed. CodeQL completed with zero results, warnings, or errors. Source credential scanning and Python dependency audits passed. The full-stack security gate failed on 19 HIGH monitoring-image occurrences, with 2 in Prometheus, 2 in Alertmanager, and 15 in Grafana. The API and notification bridge had zero HIGH or CRITICAL findings. [Hosted verification](https://github.com/yugandhar99/GPU-FleetPilot/actions/runs/46479152852) · [CodeQL](https://github.com/yugandhar99/GPU-FleetPilot/actions/runs/46479152805) · [Security run](https://github.com/yugandhar99/GPU-FleetPilot/actions/runs/46479152880) · [Finding breakdown](RELEASE_v1.0.0.md#security-and-distribution)
+
 ## Before a future release
 
-1. Use the approved public source tree and keep third-party notices with it.
-2. Verify the destination and advance GitHub `main` one commit at a time. Review hosted CI and CodeQL results after publishing. Hosted workflows and production deployment are unverified.
-3. Review the proposed notes and obtain explicit approval before creating a `v1.0.0` tag or release.
-4. Keep container publication disabled while the full security gate reports HIGH findings. Rebuild and rescan against current upstream images before considering promotion. [Security review](SECURITY_REVIEW.md)
+1. Confirm the approved source commit, recheck its hosted verification, CodeQL, and security results, and verify that the source contains the MIT license and third-party notices.
+2. Obtain explicit approval for the notes, source-only scope, and final commit. GitHub `v1.0.0` identifies the source milestone. The Python package and Helm `appVersion` stay at `0.3.0`, and the Helm chart stays at `0.7.0`.
+3. Confirm that `v1.0.0` is unused. After approval, create an annotated tag at the approved full commit SHA and verify its remote target.
+4. Prepare a GitHub Release draft with the approved notes and zero uploaded assets. Publish after approval and verify the tag and GitHub-generated source ZIP and tar.gz. Leave the manual artifact workflow undispatched and the security gates enabled. Keep container publication blocked until the full security gate passes. [Release notes draft](RELEASE_v1.0.0.md) · [Artifact workflow](../.github/workflows/release.yml)
 
-The current scope supports a local portfolio demonstration. External access would require authentication and deployment hardening. The current local API assumes a trusted operator, and deployment uses a single SQLite writer. [Deployment assumptions](DEVSECOPS.md)
+The source demonstrates GPU scheduling in a logical-clock simulator, local HTTP routing against a mock backend, and real Kind orchestration of synthetic CPU workloads with virtual accelerator slots. Physical NVIDIA execution, real-model performance, actual GPU costs, and production deployment are outside the validated scope. The local API assumes a trusted operator and deployment uses a single SQLite writer. External access requires authentication and deployment hardening. [Performance evidence](PERFORMANCE.md) · [Deployment assumptions](DEVSECOPS.md)

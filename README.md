@@ -28,7 +28,8 @@ Browse the [local API docs](http://127.0.0.1:19481/docs) and [local Grafana dash
 
 - [Architecture](docs/ARCHITECTURE.md), [reproducible benchmarks](docs/PERFORMANCE.md), and [security findings](docs/SECURITY_REVIEW.md).
 - [Fleet health](docs/screenshots/gpu-fleet-health.png), [inference](docs/screenshots/inference-performance.png), [reliability](docs/screenshots/gpu-reliability.png), and [FinOps](docs/screenshots/gpu-finops.png) are saved Grafana captures from the Stage 6 lab. [Screenshot capture procedure](docs/OBSERVABILITY.md).
-- GPU execution and costs are modeled, mock HTTP measures local software behavior, and Kind measures real orchestration of CPU containers. Physical NVIDIA performance and real-model serving are outside the validation. The local demo uses loopback endpoints and has an open container security gate. [Publication status](docs/PUBLICATION.md).
+- The CPU-based simulator models GPU execution, VRAM, KV cache, and costs. The mock HTTP benchmark measures local routing against synthetic responses. A real Kind cluster schedules CPU Jobs that request virtual accelerator slots. Physical NVIDIA GPU execution, real-model serving performance, and actual GPU costs are outside the validation scope.
+- The proposed v1.0.0 GitHub source milestone is pending approval. The local demo uses loopback endpoints, and container publication remains blocked by 19 HIGH monitoring-image findings. [Draft release notes](docs/RELEASE_v1.0.0.md) · [Publication status](docs/PUBLICATION.md)
 
 ![Grafana Fleet Health dashboard captured in the local observability lab](docs/screenshots/gpu-fleet-health.png)
 
