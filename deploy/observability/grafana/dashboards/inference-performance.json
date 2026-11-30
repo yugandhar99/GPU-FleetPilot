@@ -1,0 +1,647 @@
+{
+  "uid": "inference-performance",
+  "title": "AI Inference and Model Performance",
+  "description": "Online timing from the API dispatcher and separate logical GPU token work.",
+  "tags": [
+    "fleetpilot",
+    "local-lab"
+  ],
+  "schemaVersion": 41,
+  "timezone": "utc",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "editable": false,
+  "annotations": {
+    "list": [
+      {
+        "name": "FleetPilot alerts firing",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "fleetpilot-prometheus"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "target": {
+          "expr": "ALERTS{alertstate=\"firing\"}",
+          "tagKeys": "alertname,severity",
+          "titleFormat": "{{alertname}}",
+          "textFormat": "{{severity}}",
+          "step": "4s"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "End-to-end latency percentiles",
+      "description": "Wall-clock from online admission until terminal result. Rolling one-minute histogram.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.25
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(fleetpilot_inference_latency_seconds_bucket[1m])))",
+          "legendFormat": "P50",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(fleetpilot_inference_latency_seconds_bucket[1m])))",
+          "legendFormat": "P95",
+          "refId": "B",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(fleetpilot_inference_latency_seconds_bucket[1m])))",
+          "legendFormat": "P99",
+          "refId": "C",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Time to first token and queue wait",
+      "description": "Wall-clock rolling P95. TTFT applies to streaming responses.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by (le)(rate(fleetpilot_inference_ttft_seconds_bucket[1m])))",
+          "legendFormat": "P95 first token",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "histogram_quantile(0.95,sum by (le)(rate(fleetpilot_inference_queue_wait_seconds_bucket[1m])))",
+          "legendFormat": "P95 queue",
+          "refId": "B",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Online requests and errors",
+      "description": "Terminal online outcomes by bounded status label.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "sum by (outcome)(rate(fleetpilot_observe_inference_terminal_total[1m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Output token throughput",
+      "description": "Provider-reported output tokens per wall-clock second.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "sum(rate(fleetpilot_inference_output_tokens_total[1m]))",
+          "legendFormat": "online tokens/s",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Queue depth and active backend slots",
+      "description": "Instantaneous online backlog and occupied provider slots.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "fleetpilot_inference_queue",
+          "legendFormat": "queued",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "fleetpilot_inference_backend_active",
+          "legendFormat": "{{backend}} active",
+          "refId": "B",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Tenant SLO attainment",
+      "description": "Opt-in aliases. Success must meet the request deadline and the operator SLO.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.99
+              }
+            ]
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "sum by (tenant) (rate(fleetpilot_observe_inference_slo_total{outcome=\"met\"}[1m])) / sum by (tenant) (rate(fleetpilot_observe_inference_slo_total[1m]))",
+          "legendFormat": "{{tenant}}",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Continuous batching and token work",
+      "description": "Prefill/decode tokens per logical second of simulation.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "rate(fleetpilot_observe_sim_prefill_tokens_total[1m]) / ignoring(gpu) group_left clamp_min(rate(fleetpilot_observe_sim_time_seconds_total[1m]), 0.001)",
+          "legendFormat": "{{gpu}} prefill per logical s",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "rate(fleetpilot_observe_sim_decode_tokens_total[1m]) / ignoring(gpu) group_left clamp_min(rate(fleetpilot_observe_sim_time_seconds_total[1m]), 0.001)",
+          "legendFormat": "{{gpu}} decode per logical s",
+          "refId": "B",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Mean model load",
+      "description": "Cumulative mean duration of finished logical loads.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fleetpilot-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "spanNulls": false,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fleetpilot-prometheus"
+          },
+          "expr": "fleetpilot_observe_sim_mean_model_load_seconds",
+          "legendFormat": "{{gpu}}",
+          "refId": "A",
+          "range": true,
+          "editorMode": "code"
+        }
+      ]
+    }
+  ]
+}

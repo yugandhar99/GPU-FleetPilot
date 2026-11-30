@@ -4,6 +4,14 @@
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
+## Stage 6 GPU observability, SLOs and FinOps
+
+An opt-in localhost stack provisions Prometheus, Grafana and Alertmanager with four dashboards. An independent workload driver exercises modeled VRAM, real dispatcher timing and the dedicated Kind virtual slot scheduler. FinOps reports use illustrative rates and logical time.
+
+- [Observability setup, dashboard captures and validation](docs/OBSERVABILITY.md)
+- [GPU FinOps assumptions and estimates](docs/GPU_FINOPS.md)
+- [SLO definitions, alert rules and notification evidence](docs/SLO_ALERTING.md)
+
 ## Stage 5 GPU reliability and chaos engineering
 
 The opt-in reliability worker simulates accelerator faults, fences expired workers, and retries against compatible capacity with fresh VRAM and KV allocations. Online inference uses persistent breakers and retains uncertain backend executions for manual review. The dedicated Kind lab can classify live Job, Pod, and node evidence and reschedule failed virtual accelerator workloads.
