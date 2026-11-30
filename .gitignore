@@ -1,0 +1,10 @@
+.venv/
+.deps/
+.pip-cache/
+.get-pip.py
+__pycache__/
+.pytest_cache/
+*.egg-info/
+*.sqlite*
+artifacts/
+.env
