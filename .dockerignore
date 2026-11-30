@@ -3,5 +3,8 @@
 !requirements-runtime.lock
 !fleetpilot/
 !fleetpilot/**
+!deploy/
+!deploy/observability/
+!deploy/observability/bridge.py
 **/__pycache__/
 **/*.pyc

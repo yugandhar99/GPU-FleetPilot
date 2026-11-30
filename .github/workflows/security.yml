@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -38,14 +39,15 @@ jobs:
           trivy config --format json --output artifacts/security/terraform.json deploy/terraform
           trivy config --format json --output artifacts/security/kubernetes.json artifacts/security/helm-rendered.yaml
           docker build --target api --provenance=false -t fleetpilot-ci:scan .
+          docker build --target bridge --provenance=false -t fleetpilot-ci:bridge-scan .
           trivy image --scanners vuln --format json -o artifacts/security/container.json fleetpilot-ci:scan
+          trivy image --scanners vuln --format json -o artifacts/security/bridge.json fleetpilot-ci:bridge-scan
           trivy image --scanners vuln --format cyclonedx -o artifacts/security/fleetpilot.cdx.json fleetpilot-ci:scan
           while IFS= read -r image; do
             case "$image" in
               prom/prometheus:*) report=prometheus ;;
               prom/alertmanager:*) report=alertmanager ;;
               grafana/grafana:*) report=grafana ;;
-              python:*) report=bridge ;;
               *) continue ;;
             esac
             trivy image --scanners vuln --format json -o "artifacts/security/$report.json" "$image"

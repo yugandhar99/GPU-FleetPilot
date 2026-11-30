@@ -6,14 +6,27 @@ COPY requirements-runtime.lock .
 RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: \
     --require-hashes --target /python -r requirements-runtime.lock
 
-FROM base AS runtime
+FROM base AS patched
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        libzstd1=1.5.7+dfsg-1+deb13u1 \
+        login.defs=1:4.17.4-2+deb13u1 \
+        passwd=1:4.17.4-2+deb13u1 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM patched AS bridge
+COPY deploy/observability/bridge.py /opt/bridge.py
+USER 65534:65534
+EXPOSE 9094
+HEALTHCHECK --interval=15s --timeout=4s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9094/notifications', timeout=3).close()"]
+CMD ["python", "/opt/bridge.py"]
+
+FROM patched AS runtime
 LABEL org.opencontainers.image.title="GPU FleetPilot"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app:/opt/python \
     FLEETPILOT_DB=/var/lib/fleetpilot/fleetpilot.sqlite
-RUN apt-get -o APT::Update::Error-Mode=any update \
-    && apt-get install -y --no-install-recommends --only-upgrade libzstd1=1.5.7+dfsg-1+deb13u1 \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 fleetpilot \
+RUN groupadd --gid 10001 fleetpilot \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /var/lib/fleetpilot fleetpilot \
     && install -d -m 0750 -o 10001 -g 10001 /var/lib/fleetpilot
 COPY --from=dependencies /python /opt/python
