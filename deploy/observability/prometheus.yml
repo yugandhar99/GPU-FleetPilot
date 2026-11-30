@@ -1,0 +1,37 @@
+global:
+  scrape_interval: 4s
+  evaluation_interval: 4s
+  scrape_timeout: 3s
+  external_labels:
+    lab: gpu-fleetpilot
+
+rule_files: [alerts.yml]
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+  - job_name: alertmanager
+    static_configs:
+      - targets: [alertmanager:9093]
+  - job_name: fleetpilot
+    metrics_path: /fleetpilot
+    static_configs:
+      - targets: [bridge:9094]
+  - job_name: synthetic-workload
+    metrics_path: /workload
+    static_configs:
+      - targets: [bridge:9094]
+  - job_name: nvidia-dcgm
+    file_sd_configs:
+      - files: [/etc/prometheus/dcgm-targets.yml]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'DCGM_FI_DEV_(GPU_UTIL|FB_USED|FB_FREE|GPU_TEMP|POWER_USAGE|XID_ERRORS|ECC_DBE_VOL_TOTAL)'
+        action: keep
+      - action: labelkeep
+        regex: '__name__|job|instance|gpu|GPU_I_ID'

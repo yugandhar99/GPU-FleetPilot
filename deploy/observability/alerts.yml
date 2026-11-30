@@ -1,0 +1,54 @@
+groups:
+  - name: fleetpilot-slo
+    rules:
+      - record: fleetpilot:inference_error_ratio:1m
+        expr: sum(rate(fleetpilot_observe_inference_terminal_total{outcome=~"failed|expired|interrupted"}[1m])) / clamp_min(sum(rate(fleetpilot_observe_inference_terminal_total{outcome!="cancelled"}[1m])), 1e-9)
+      - record: fleetpilot:inference_p95_seconds:1m
+        expr: histogram_quantile(0.95, sum by (le) (rate(fleetpilot_inference_latency_seconds_bucket[1m])))
+      - alert: InferenceFailures
+        expr: fleetpilot:inference_error_ratio:1m > 0.05 and sum(increase(fleetpilot_observe_inference_terminal_total[1m])) >= 5
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "Inference errors exceed 5% over one minute"}
+      - alert: InferenceHighP95
+        expr: fleetpilot:inference_p95_seconds:1m > 0.25 and sum(increase(fleetpilot_inference_latency_seconds_count[1m])) >= 5
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "Inference P95 exceeds the 250 ms lab threshold"}
+      - alert: VirtualGPUMemoryPressure
+        expr: fleetpilot_advanced_sim_memory_pressure_ratio > 0.80
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "Simulated VRAM exceeds 80% of usable capacity"}
+      - alert: KVCacheAllocationFailure
+        expr: increase(fleetpilot_observe_sim_kv_allocation_failures_total[1m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Simulated KV-cache allocations failed"}
+      - alert: VirtualAcceleratorUnhealthy
+        expr: fleetpilot_observe_unhealthy_capacity_slots > 0
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "Virtual accelerator capacity is unhealthy"}
+      - alert: KubernetesJobStalled
+        expr: fleetpilot_observe_kube_stalled_workloads > 0
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "A virtual Kubernetes workload exceeded its pending deadline"}
+      - alert: RecoveryWorkerFailures
+        expr: increase(fleetpilot_observe_recovery_incidents_total{reason=~"worker_crash|worker_lease_expired"}[1m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "Synthetic worker crash or lease expiry observed"}
+      - alert: RepeatedFailover
+        expr: increase(fleetpilot_observe_recovery_failovers_total[1m]) >= 2
+        labels: {severity: warning}
+        annotations: {summary: "At least two synthetic cross-accelerator retries occurred"}
+      - alert: ExcessiveInferenceRetries
+        expr: sum(increase(fleetpilot_observe_inference_retries_total[1m])) / clamp_min(sum(increase(fleetpilot_observe_inference_terminal_total[1m])), 1) > 0.20
+        for: 8s
+        labels: {severity: warning}
+        annotations: {summary: "More than 20 retry attempts per 100 terminal online requests"}
+      - alert: SimulatedCostBudgetExceeded
+        expr: sum(fleetpilot_finops_estimated_usd{kind=~"idle|utilized"}) > max(fleetpilot_finops_budget_usd)
+        for: 8s
+        labels: {severity: info}
+        annotations: {summary: "Illustrative logical fleet capacity cost exceeded the configured lab budget"}

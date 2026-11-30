@@ -1,0 +1,92 @@
+rule_files: [alerts.yml]
+evaluation_interval: 4s
+tests:
+  - interval: 4s
+    input_series:
+      - series: 'fleetpilot_advanced_sim_memory_pressure_ratio{gpu="gpu-a"}'
+        values: '0.20 0.91 0.91 0.91 0.20 0.20'
+      - series: 'fleetpilot_observe_kube_stalled_workloads'
+        values: '0 1 1 1 0 0'
+      - series: 'fleetpilot_observe_unhealthy_capacity_slots'
+        values: '0 2 2 2 0 0'
+      - series: 'fleetpilot_finops_estimated_usd{kind="idle",job="fleetpilot",instance="bridge:9094"}'
+        values: '0.01 0.09 0.09 0.09 0.01 0.01'
+      - series: 'fleetpilot_finops_budget_usd{job="fleetpilot",instance="bridge:9094"}'
+        values: '0.05+0x5'
+    alert_rule_test:
+      - eval_time: 8s
+        alertname: VirtualGPUMemoryPressure
+        exp_alerts: []
+      - eval_time: 12s
+        alertname: VirtualGPUMemoryPressure
+        exp_alerts:
+          - exp_labels: {gpu: gpu-a, severity: warning}
+            exp_annotations: {summary: "Simulated VRAM exceeds 80% of usable capacity"}
+      - eval_time: 16s
+        alertname: VirtualGPUMemoryPressure
+        exp_alerts: []
+      - eval_time: 12s
+        alertname: KubernetesJobStalled
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "A virtual Kubernetes workload exceeded its pending deadline"}
+      - eval_time: 12s
+        alertname: VirtualAcceleratorUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Virtual accelerator capacity is unhealthy"}
+      - eval_time: 12s
+        alertname: SimulatedCostBudgetExceeded
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "Illustrative logical fleet capacity cost exceeded the configured lab budget"}
+  - interval: 4s
+    input_series:
+      - series: 'fleetpilot_observe_inference_terminal_total{outcome="failed"}'
+        values: '0+0x20'
+      - series: 'fleetpilot_observe_inference_terminal_total{outcome="completed"}'
+        values: '0+0x20'
+      - series: 'fleetpilot_inference_latency_seconds_count'
+        values: '0+0x20'
+      - series: 'fleetpilot_inference_latency_seconds_bucket{le="+Inf"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: InferenceFailures
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: InferenceHighP95
+        exp_alerts: []
+  - interval: 4s
+    input_series:
+      - series: 'fleetpilot_observe_inference_terminal_total{outcome="failed"}'
+        values: '0+2x20'
+      - series: 'fleetpilot_observe_inference_terminal_total{outcome="completed"}'
+        values: '0+5x20'
+      - series: 'fleetpilot_observe_inference_retries_total'
+        values: '0+3x20'
+      - series: 'fleetpilot_observe_recovery_failovers_total'
+        values: '0+1x20'
+      - series: 'fleetpilot_observe_recovery_incidents_total{reason="worker_crash"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: InferenceFailures
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Inference errors exceed 5% over one minute"}
+      - eval_time: 1m
+        alertname: ExcessiveInferenceRetries
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 20 retry attempts per 100 terminal online requests"}
+      - eval_time: 1m
+        alertname: RepeatedFailover
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "At least two synthetic cross-accelerator retries occurred"}
+      - eval_time: 1m
+        alertname: RecoveryWorkerFailures
+        exp_alerts:
+          - exp_labels: {reason: worker_crash, severity: warning}
+            exp_annotations: {summary: "Synthetic worker crash or lease expiry observed"}

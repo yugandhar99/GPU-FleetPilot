@@ -1,0 +1,12 @@
+route:
+  receiver: local-receipt
+  group_by: [alertname, severity]
+  group_wait: 4s
+  group_interval: 8s
+  repeat_interval: 1h
+receivers:
+  - name: local-receipt
+    webhook_configs:
+      - url: http://bridge:9094/notification
+        send_resolved: true
+        max_alerts: 64
