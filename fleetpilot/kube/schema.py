@@ -31,6 +31,9 @@ class Policy(Input):
     retries: int = Field(default=2, ge=0, le=5)
     poll_seconds: float = Field(default=1, ge=0.1, le=30)
 
+    recovery: bool = False
+    retry_delay: float = Field(default=0.5, ge=0.01, le=30)
+
     @model_validator(mode="after")
     def bounds(self):
         if self.minimum > self.maximum:

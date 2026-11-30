@@ -164,3 +164,53 @@ def test_autoscaler_expands_within_the_real_pool(client, tmp_path):
     assert result["completed"] == 6
     assert result["observed_bindings"] == 6
     assert 2 <= result["peak_replicas"] <= 4
+
+
+def test_failed_pod_reconciles_after_restart_and_fails_over(client, tmp_path, monkeypatch):
+    path = tmp_path / "stage5-restart.sqlite"
+    policy = Policy(minimum=1, maximum=1, recovery=True, retry_delay=0.25)
+    service = Controller(path, Engine(path), client, policy)
+    original = client.create
+    failed_id = None
+
+    def create(body):
+        name = body["metadata"]["name"]
+        if name.endswith("-1"):
+            pod = body["spec"]["template"]["spec"]
+            pod["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][
+                "nodeSelectorTerms"][0]["matchExpressions"][0]["values"] = [WORKER]
+            if failed_id and failed_id[:24] in name:
+                pod["containers"][0]["command"] = ["/bin/sh", "-c", "exit 42"]
+        return original(body)
+
+    def complete(identifier):
+        service.reconcile()
+        current = service.get(identifier)
+        return current if current["status"] == "completed" else None
+
+    monkeypatch.setattr(client, "create", create)
+    try:
+        baseline = service.submit(workload("stage5-pod-baseline", seconds=4))
+        healthy = wait_for(lambda: complete(baseline["id"]))
+        assert healthy["node"] == WORKER and healthy["attempt"] == 1
+        cleanup(service, client)
+
+        request = workload("stage5-pod-failover", seconds=4)
+        job = service.submit(request)
+        failed_id = job["id"]
+        service.reconcile()
+        assert service.get(job["id"])["attempt"] == 1
+        service = Controller(path, Engine(path), client, policy)
+        assert service.submit(request)["id"] == job["id"]
+
+        result = wait_for(lambda: complete(job["id"]))
+        assert result["node"] == f"{CLUSTER}-worker2"
+        assert result["recovery_seconds"] > 0
+        assert result["result"] == {"kind": "synthetic", "attempt": 2}
+        assert any(row["category"] == "pod_failed" and row["evidence"].get("exitCode") == 42
+                   for row in service.history("failures"))
+        service.reconcile()
+        assert service.get(job["id"])["result"] == result["result"]
+    finally:
+        cleanup(service, client)
+    assert all(node["free"] == 2 for node in service.state("cluster")["nodes"])

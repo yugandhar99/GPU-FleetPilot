@@ -9,6 +9,8 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from fleetpilot.reliability.kubernetes import classify
+
 from .client import job_manifest
 from .placement import compatible, inventory, live, recommend, scheduled_at
 from .scaling import recommend as scale
@@ -123,11 +125,19 @@ class Controller:
         elif job.get("cancel_requested"):
             job.update(status="cancelled", finished_at=now)
         elif job["attempt"] <= self.policy.retries:
+            if self.policy.recovery:
+                job["last_node"] = job.get("node")
             job.update(status="queued", name=None, uid=None, node=None, submitted_at=None, scheduled_at=None,
-                       pending_reason=None)
+                       pending_reason=None, observation=None)
+            if self.policy.recovery:
+                job["eligible_at"] = now + self.policy.retry_delay * 2 ** (job["attempt"] - 1)
             self._event(db, "decisions", job=job["id"], outcome="requeued", reason=job["reason"])
         else:
             job.update(status="failed", finished_at=now)
+            if self.policy.recovery:
+                self._event(db, "failures", job=job["id"], attempt=job["attempt"],
+                            source="kubernetes_virtual", category="retry_budget_exhausted",
+                            evidence={"last_reason": job["reason"]}, decision="dead letter")
 
     def _observe(self, db, job, remote, pods, nodes, now):
         status = job["status"]
@@ -156,9 +166,30 @@ class Controller:
                 job["node"] = node
                 job["scheduled_at"] = job.get("scheduled_at") or scheduled_at(pod)
                 break
+        node = nodes.get(job.get("node"))
+        if self.policy.recovery and "Complete" not in conditions:
+            observation = classify(remote, pods, node)
+            if observation is not None:
+                category, evidence = observation
+                if job.get("observation") != category:
+                    job["observation"] = category
+                    self._event(db, "failures", job=job["id"], attempt=job["attempt"],
+                                source="kubernetes_virtual", category=category, evidence=evidence,
+                                decision="observe Pending or drain failed attempt",
+                                residual_risk="virtual CPU-only workload; polling can miss transient states")
+                if category in {"pod_failed", "crash_loop_backoff"}:
+                    job.update(status="draining", reason=category)
+                    job.setdefault("recovery_started_at", now)
+                    return
         if "Complete" in conditions:
             job.update(status="completed", cleanup=True, finished_at=now,
                        result={"kind": "synthetic", "attempt": job["attempt"]}, reason=None)
+            if "recovery_started_at" in job:
+                job["recovery_seconds"] = now - job["recovery_started_at"]
+                self._event(db, "failures", job=job["id"], attempt=job["attempt"],
+                            source="kubernetes_virtual", category="recovered",
+                            evidence={"node": job.get("node"), "seconds": job["recovery_seconds"]},
+                            decision="committed one result for the current Job UID")
             return
         if "Failed" in conditions or "FailureTarget" in conditions:
             condition = conditions.get("Failed") or conditions["FailureTarget"]
@@ -211,6 +242,8 @@ class Controller:
                 if job["name"] and (job["status"] not in TERMINAL or job["cleanup"]):
                     current = jobs.pop(job["name"], None)
                     self._observe(db, job, current, by_attempt.get(job["name"], []), nodes, now)
+                    if self.policy.recovery and job["status"] == "draining" and not job.get("cancel_requested"):
+                        job.setdefault("recovery_started_at", now)
                     self._save(db, job)
                 if job["status"] == "queued":
                     queue.append(job)
@@ -248,6 +281,8 @@ class Controller:
             queue.sort(key=lambda job: (-min(3, job["request"]["priority"] + int((now-job["created_at"]) // 30)),
                                         job["created_at"], job["id"]))
             for job in queue:
+                if now < job.get("eligible_at", 0):
+                    continue
                 if not left:
                     self._defer(db, job, "no_free_virtual_slots" if not any(free.values()) else "replica_limit")
                     continue
@@ -255,6 +290,10 @@ class Controller:
                 if not decision["eligible"]:
                     self._defer(db, job, decision["reason"])
                     continue
+                previous_node = job.get("last_node")
+                if self.policy.recovery and previous_node in decision["eligible"] and len(decision["eligible"]) > 1:
+                    decision["eligible"].remove(previous_node)
+                    decision.update(preferred=decision["eligible"][0], avoided_failed_node=previous_node)
                 attempt = job["attempt"] + 1
                 name = f"fp-{self.owner[:8]}-{job['id'][:24]}-{attempt}"
                 job.update(status="reserved", attempt=attempt, name=name, submitted_at=now,

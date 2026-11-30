@@ -14,6 +14,7 @@ import httpx
 from prometheus_client import CollectorRegistry, Counter as MetricCounter, Gauge, Histogram
 
 from fleetpilot.scheduler import placement_score
+from fleetpilot.reliability.health import initial, observe
 
 from .backends import Backend, Discovery, MAX_OUTPUT_BYTES, ProviderError
 from .history import History
@@ -70,7 +71,7 @@ class InferenceService:
     def __init__(
         self, path: Path, backends: Sequence[Backend], *, queue_limit: int = 128,
         concurrency: int = 32, tenant_outstanding: int = 128, tenant_running: int = 8,
-        retries: int = 2, aging_s: float = 0.25, probe_interval: float = 0.5,
+        retries: int = 2, aging_s: float = 0.25, probe_interval: float = 0.5, breaker_policy=None,
     ):
         if (not backends or len(backends) > 16 or len({b.config.id for b in backends}) != len(backends)
                 or not 1 <= queue_limit <= 1024 or not 1 <= concurrency <= 64
@@ -81,6 +82,8 @@ class InferenceService:
         self.history = History(path)
         self.quarantined = self.history.quarantine()
         self.backends = {backend.config.id: Runtime(backend) for backend in backends}
+        self.breaker_policy = breaker_policy
+        self.breakers = self.history.breakers() if breaker_policy else {}
         self.jobs: dict[str, Pending] = {}
         self.active: dict[str, asyncio.Task] = {}
         self.queue_limit = queue_limit
@@ -145,6 +148,11 @@ class InferenceService:
             if discovery.state == "ready":
                 runtime.known = set(runtime.models())
             identifier = runtime.backend.config.id
+            health = self.breakers.get(identifier, initial())
+            if discovery.state != "ready":
+                self.backend_signal(identifier, discovery.state)
+            elif health["state"] in {"unavailable", "recovering"}:
+                self.backend_signal(identifier, None)
             self.ready_metric.labels(identifier).set(self._ready(runtime))
             self.active_metric.labels(identifier).set(runtime.active)
         await asyncio.gather(*(probe(runtime) for runtime in self.backends.values()))
@@ -157,7 +165,21 @@ class InferenceService:
 
     def _ready(self, runtime: Runtime) -> bool:
         return (runtime.discovery.state == "ready" and bool(runtime.models())
+                and self.breakers.get(runtime.backend.config.id, {}).get("state") not in {"unavailable", "recovering"}
                 and runtime.backend.config.id not in self.quarantined)
+
+    def backend_signal(self, identifier, signal, *, success=False):
+        if self.breaker_policy is None:
+            return
+        previous = self.breakers.get(identifier, initial())
+        if success and previous["state"] == "degraded":
+            current = initial()
+        else:
+            current = observe(previous, signal, time(), self.breaker_policy)
+        if previous != current:
+            self.history.save_breaker(identifier, current, signal)
+            self.breakers[identifier] = current
+            self.ready_metric.labels(identifier).set(self._ready(self.backends[identifier]))
 
     def backend_views(self) -> list[dict]:
         return [
@@ -169,7 +191,8 @@ class InferenceService:
              ), "models": sorted(runtime.models()), "known_models": sorted(runtime.known | runtime.backend.config.models.keys()),
              "hourly_usd": runtime.backend.config.hourly_usd,
              "latency_ms": runtime.backend.config.latency_ms,
-             "quarantine_reason": self.quarantined.get(identifier)}
+             "quarantine_reason": self.quarantined.get(identifier),
+             **({"breaker": self.breakers.get(identifier, initial())} if self.breaker_policy else {})}
             for identifier, runtime in self.backends.items()
         ]
 
@@ -374,6 +397,8 @@ class InferenceService:
             async with asyncio.timeout(min(remaining, config.timeout_s)):
                 output_tokens = await runtime.backend.execute(job.request, model, emit)
             elapsed_ms = (monotonic() - started) * 1000
+            if self.breakers.get(config.id, {}).get("state") == "degraded":
+                self.backend_signal(config.id, None, success=True)
             old = runtime.estimates.get((model, job.request.stream), config.latency_ms)
             runtime.estimates[(model, job.request.stream)] = old * 0.8 + elapsed_ms * 0.2
             job.row["estimated_cost_usd"] += elapsed_ms * config.hourly_usd / 3_600_000
@@ -386,7 +411,10 @@ class InferenceService:
                 "execution_deadline" if monotonic() >= job.deadline else "provider_timeout", ambiguous=True
             )
             now = monotonic()
-            if error.safe_to_retry and not job.chunks and not job.cancel and not self.closing:
+            self.backend_signal(config.id, error.code)
+            ambiguous = error.ambiguous or bool(job.output_bytes)
+            safe = error.safe_to_retry and not ambiguous
+            if safe and not job.cancel and not self.closing:
                 backoff = 0.025 * 2 ** (job.row["attempts"] - 1)
                 if (job.row["attempts"] <= self.retries and now + backoff < job.deadline
                         and self._queue_size() < self.queue_limit):
@@ -396,11 +424,12 @@ class InferenceService:
                     self.history.save(job.row, "retry_scheduled", {"backend": config.id, "reason": error.code,
                                                                   "backoff_ms": backoff * 1000})
                     return
-            if not error.safe_to_retry:
+            if not safe:
                 job.row["estimated_cost_usd"] += (now - started) * config.hourly_usd / 3600
             status = "cancelled" if job.cancel else "expired" if now >= job.deadline else "failed"
-            self.finish(job, status, error=error.code, ambiguous=error.ambiguous)
+            self.finish(job, status, error=error.code, ambiguous=ambiguous)
         except Exception:
+            self.backend_signal(config.id, "backend_internal_error")
             self.finish(job, "failed", error="backend_internal_error", ambiguous=True)
         finally:
             runtime.active -= 1

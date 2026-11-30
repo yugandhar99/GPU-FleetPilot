@@ -32,6 +32,8 @@ class History:
                 db.execute("CREATE INDEX IF NOT EXISTS inference_events_job ON inference_events(job_id, id)")
                 db.execute("""CREATE TABLE IF NOT EXISTS inference_quarantine (
                     backend TEXT PRIMARY KEY, reason TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS inference_breakers (
+                    backend TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
                 for (payload,) in db.execute(
                     "SELECT payload FROM inference_jobs WHERE status IN ('queued', 'running')"
                 ).fetchall():
@@ -83,6 +85,45 @@ class History:
 
     def quarantine(self) -> dict[str, str]:
         return dict(self.db.execute("SELECT backend, reason FROM inference_quarantine"))
+
+    def breakers(self):
+        return {backend: json.loads(payload) for backend, payload in
+                self.db.execute("SELECT backend,payload FROM inference_breakers")}
+
+    def save_breaker(self, backend, health, reason):
+        with self.transaction() as db:
+            db.execute("REPLACE INTO inference_breakers VALUES (?,?)", (backend, json.dumps(health)))
+            self.event(db, "", "circuit_breaker", {"backend": backend, "state": health["state"],
+                                                    "reason": reason})
+
+    def breaker_history(self, after, limit):
+        return [{"id": identifier, "at": timestamp, **json.loads(evidence)}
+                for identifier, timestamp, evidence in self.db.execute(
+                    """SELECT id,time,evidence FROM inference_events
+                       WHERE event='circuit_breaker' AND id>? ORDER BY id LIMIT ?""", (after, limit))]
+
+    def dead_letters(self, limit, offset):
+        return [self.review_summary(json.loads(payload)) for (payload,) in self.db.execute(
+            """SELECT payload FROM inference_jobs WHERE status IN ('failed','expired','interrupted','cancelled')
+               AND (status != 'cancelled' OR json_extract(payload,'$.ambiguous')=1)
+               ORDER BY rowid DESC LIMIT ? OFFSET ?""", (limit, offset))]
+
+    @staticmethod
+    def review_summary(job):
+        return {field: job.get(field) for field in
+                ("id", "status", "backend", "attempts", "error", "ambiguous", "manual_review")}
+
+    def review(self, identifier, evidence):
+        with self.transaction() as db:
+            job = self.find(identifier)
+            if job is None:
+                raise KeyError(identifier)
+            if not job["ambiguous"] or job.get("manual_review"):
+                raise ValueError("workload has no outstanding uncertain outcome")
+            job["manual_review"] = {"at": time.time(), "evidence": evidence,
+                                    "disposition": "closed_without_replay"}
+            self.update(db, job, "manual_review", job["manual_review"])
+            return self.review_summary(job)
 
     def clear_quarantine(self, backend: str) -> None:
         with self.transaction() as db:
