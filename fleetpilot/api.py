@@ -24,6 +24,8 @@ from .inference.schema import BackendConfig
 from .inference.service import InferenceService
 from .kube.api import router as kube_router, runtime as kube_runtime
 from .kube.controller import Controller
+from .reliability.api import policy_from_env, router as recovery_router, runtime as recovery_runtime
+from .reliability.metrics import exposition as recovery_metrics
 from .scheduler import Strategy
 from .simulator import Simulator
 
@@ -80,16 +82,18 @@ def create_app(
         raw_advanced = os.environ.get("FLEETPILOT_ADVANCED_CONFIG")
         config = advanced_config or (AdvancedConfig.model_validate_json(raw_advanced) if raw_advanced else None)
         app.state.advanced = Engine(db_path, config)
+        recovery_policy = policy_from_env()
         try:
             for config in configs:
                 provider_db = db_path.with_name(db_path.name + f".{config.id}.sqlite")
                 providers.append(SimulatorBackend(config, provider_db) if config.kind == "simulator"
                                  else OpenAIBackend(config))
             inference = InferenceService(db_path, providers, queue_limit=inference_queue,
-                                         concurrency=inference_concurrency)
+                                         concurrency=inference_concurrency, breaker_policy=recovery_policy)
             app.state.inference = inference
             await inference.start()
-            async with kube_runtime(app, db_path, app.state.advanced, kube_controller):
+            async with (kube_runtime(app, db_path, app.state.advanced, kube_controller),
+                        recovery_runtime(app, db_path, app.state.advanced.config, recovery_policy)):
                 yield
         finally:
             if inference is not None:
@@ -100,10 +104,12 @@ def create_app(
 
     app = FastAPI(title="GPU FleetPilot", version="0.3.0", lifespan=lifespan)
     app.add_middleware(InferenceBodyLimit, paths=("/inference/chat", "/inference/jobs", "/advanced/jobs",
-                                                      "/kubernetes/workloads"))
+                                                      "/kubernetes/workloads", "/reliability/workloads",
+                                                      "/fault", "/review"))
     app.include_router(inference_router)
     app.include_router(advanced_router)
     app.include_router(kube_router)
+    app.include_router(recovery_router)
 
     @app.get("/health")
     def health(request: Request) -> dict:
@@ -155,7 +161,10 @@ def create_app(
         advanced = advanced_metrics(request.app.state.advanced.snapshot())
         kube = request.app.state.kube
         lab_metrics = await asyncio.to_thread(kube.metrics) if kube else b""
-        return Response(simulation + inference + advanced + lab_metrics, media_type=CONTENT_TYPE_LATEST)
+        recovery = request.app.state.recovery
+        reliability = await asyncio.to_thread(recovery_metrics, recovery) if recovery else b""
+        return Response(simulation + inference + advanced + lab_metrics + reliability,
+                        media_type=CONTENT_TYPE_LATEST)
 
     return app
 
