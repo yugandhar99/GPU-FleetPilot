@@ -1,6 +1,6 @@
 # GPU FleetPilot
 
-**Intelligent GPU Inference, Scheduling & Cost Optimization Platform**
+**Intelligent GPU Inference, Scheduling & Cost Optimization Platform** 
 
 The publication branch presents a reconstructed feature-level history built from the original Stage 1–8 snapshots. The commit dates record the reconstruction. The original development chronology is preserved separately. [Publication notes](docs/PUBLICATION.md#source-and-history-review)
 
