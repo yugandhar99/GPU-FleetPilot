@@ -30,7 +30,13 @@ jobs:
           python -m pip install --only-binary=:all: --require-hashes -r requirements-ci.lock
       - env:
           TEST_PATHS: ${{ matrix.paths }}
-        run: python -m pytest -q $TEST_PATHS
+        run: python -m pytest -q $TEST_PATHS --junitxml=artifacts/junit/${{ matrix.suite }}.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-${{ matrix.suite }}
+          path: artifacts/junit/${{ matrix.suite }}.xml
+          if-no-files-found: error
   kind:
     name: Dedicated Kind integration and Helm rollout
     runs-on: ubuntu-24.04

@@ -4,6 +4,10 @@
 
 Stage 1 is a deterministic control-plane simulator for comparing inference placement policies under load and GPU failures. Its L4, A100, H100, and Edge-S profiles use illustrative values. All timings, utilization figures, and costs are synthetic. The simulator runs on a CPU and requires no model weights, device passthrough, or cloud account.
 
+## Stage 7 DevSecOps and delivery
+
+Stage 7 adds local container builds, a Compose observability stack, a Helm chart for the dedicated Kind lab, scoped Terraform resources, and CI verification. [Deployment commands, validation results, and open security findings](docs/DEVSECOPS.md)
+
 ## Stage 6 GPU observability, SLOs and FinOps
 
 An opt-in localhost stack provisions Prometheus, Grafana and Alertmanager with four dashboards. An independent workload driver exercises modeled VRAM, real dispatcher timing and the dedicated Kind virtual slot scheduler. FinOps reports use illustrative rates and logical time.
