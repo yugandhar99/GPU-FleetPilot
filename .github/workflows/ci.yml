@@ -31,7 +31,7 @@ jobs:
       - env:
           TEST_PATHS: ${{ matrix.paths }}
         run: python -m pytest -q $TEST_PATHS --junitxml=artifacts/junit/${{ matrix.suite }}.xml
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
           name: junit-${{ matrix.suite }}
@@ -109,5 +109,5 @@ jobs:
       - run: >-
           python -m pip install --only-binary=:all: --require-hashes -r requirements-runtime.lock
       - run: PYTHONPATH=. python deploy/ci/performance.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: {name: logical-performance, path: artifacts/performance/burst-100.json}
