@@ -30,6 +30,8 @@ PYTHONPATH=. python deploy/ci/verify_lab.py
 
 Terraform uses the same verified cluster with its own `fleetpilot-stage7-tf` namespace. Its local plan and state live under `artifacts/stage7/terraform/`. Keep those files private.
 
+CI pins Terraform 1.17.2, the version used by the Dependabot Terraform update job. The lab still accepts Terraform 1.13 and constrains future upgrades below 1.18. The Kubernetes provider remains pinned and CI initializes it with the checked-in lockfile in read-only mode.
+
 ```sh
 terraform fmt -check -recursive deploy/terraform
 terraform -chdir=deploy/terraform/lab init -backend=false -input=false -lockfile=readonly
