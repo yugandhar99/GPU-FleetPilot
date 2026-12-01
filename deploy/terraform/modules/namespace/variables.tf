@@ -1,4 +1,4 @@
-variable "name" { 
+variable "name" {
   description = "DNS-compatible namespace owned by the caller of this module."
   type        = string
   validation {
