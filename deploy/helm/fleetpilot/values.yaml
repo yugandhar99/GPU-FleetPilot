@@ -1,5 +1,5 @@
 replicaCount: 1
-revisionHistoryLimit: 4 
+revisionHistoryLimit: 4
 image:
   repository: gpu-fleetpilot
   tag: stage7-local
