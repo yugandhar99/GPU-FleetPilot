@@ -1,4 +1,4 @@
-"""Deterministic event advancement, admission, dispatch and failure handling."""
+"""Deterministic event advancement, admission, dispatch and failure handling.""" 
 
 from collections import Counter
 from dataclasses import asdict
