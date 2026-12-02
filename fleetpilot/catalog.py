@@ -1,6 +1,6 @@
 """Illustrative accelerator and workload parameters for the simulator."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass 
 
 
 @dataclass(frozen=True)
