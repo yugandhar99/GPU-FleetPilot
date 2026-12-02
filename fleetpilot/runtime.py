@@ -1,6 +1,6 @@
 """Single-process deployment launcher with an exclusive volume lock."""
 
-from contextlib import contextmanager 
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
