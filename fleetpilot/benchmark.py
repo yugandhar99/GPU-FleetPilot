@@ -1,6 +1,6 @@
 """Generate and replay identical deterministic synthetic scenarios across policies."""
 
-import argparse 
+import argparse
 from dataclasses import asdict, dataclass
 import hashlib
 from itertools import groupby
