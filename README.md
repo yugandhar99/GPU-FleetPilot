@@ -1,4 +1,4 @@
-# GPU FleetPilot
+# GPU Flee tPilot
 
 **Intelligent GPU Inference, Scheduling & Cost Optimization Platform**
 
