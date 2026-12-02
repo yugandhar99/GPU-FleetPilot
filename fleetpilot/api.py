@@ -1,7 +1,7 @@
 """FastAPI control surface for the synthetic fleet."""
 
 import asyncio
-from collections import Counter 
+from collections import Counter
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict
 import json
