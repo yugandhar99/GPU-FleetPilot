@@ -1,7 +1,7 @@
 """Runtime state and the transactional SQLite repository."""
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field 
+from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
 import sqlite3
