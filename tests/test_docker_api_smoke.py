@@ -1,6 +1,6 @@
 """Exercise the Docker smoke script without requiring a Docker daemon."""
 
-import os
+import os 
 from pathlib import Path
 import subprocess
 
