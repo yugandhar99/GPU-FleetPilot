@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-import pytest 
+import pytest
 
 from fleetpilot.api import create_app
 from fleetpilot.benchmark import replay, scenarios
