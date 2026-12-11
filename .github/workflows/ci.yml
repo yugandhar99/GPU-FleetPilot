@@ -1,4 +1,4 @@
-name: FleetPilot verification 
+name: FleetPilot verification
 on:
   pull_request:
   push:
