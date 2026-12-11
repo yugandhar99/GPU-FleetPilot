@@ -1,4 +1,4 @@
-name: Dependency, container, and configuration security
+name: Dependency, container, and configuration security 
 on:
   pull_request:
   push:
