@@ -1,4 +1,4 @@
-name: Prepare private workflow artifacts 
+name: Prepare private workflow artifacts
 on:
   workflow_dispatch:
 permissions:
